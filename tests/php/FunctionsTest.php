@@ -237,7 +237,8 @@ class FunctionsTest extends TestCase {
 	/**
 	 * Refresh reports success only when both stored lists have directory arrays.
 	 *
-	 * An external object cache is the copy that counts while it is in use.
+	 * An external object cache is the only copy while it is in use. A miss does
+	 * not fall back to a site option.
 	 */
 	public function test_refresh_update_lists_requires_stored_directory_lists(): void {
 		$this->stub_refresh_request_filters();
@@ -246,14 +247,20 @@ class FunctionsTest extends TestCase {
 		MonkeyFunctions\when( 'wp_update_themes' )->justReturn( null );
 		MonkeyFunctions\when( 'wp_version_check' )->justReturn( null );
 
-		$use_cache = false;
+		$use_cache    = false;
+		$cache_miss   = false;
+		$option_reads = 0;
 		MonkeyFunctions\when( 'wp_using_ext_object_cache' )->alias(
 			static function () use ( &$use_cache ) {
 				return $use_cache;
 			}
 		);
 		MonkeyFunctions\when( 'wp_cache_get' )->alias(
-			static function ( $key ) {
+			static function ( $key ) use ( &$cache_miss ) {
+				if ( $cache_miss ) {
+					return false;
+				}
+
 				if ( 'update_plugins' === $key || 'update_themes' === $key ) {
 					return (object) array(
 						'checked'   => array( 'item' => '1.0' ),
@@ -265,7 +272,8 @@ class FunctionsTest extends TestCase {
 			}
 		);
 		MonkeyFunctions\when( 'get_site_option' )->alias(
-			static function ( $key ) {
+			static function ( $key ) use ( &$option_reads ) {
+				++$option_reads;
 				if ( '_site_transient_update_plugins' === $key ) {
 					return (object) array(
 						'checked'   => array( 'akismet/akismet.php' => '5.3' ),
@@ -281,9 +289,16 @@ class FunctionsTest extends TestCase {
 
 		$this->assertFalse( Functions::refresh_update_lists() );
 
-		$use_cache = true;
+		$use_cache    = true;
+		$option_reads = 0;
 
 		$this->assertTrue( Functions::refresh_update_lists() );
+		$this->assertSame( 0, $option_reads );
+
+		$cache_miss = true;
+
+		$this->assertFalse( Functions::refresh_update_lists() );
+		$this->assertSame( 0, $option_reads );
 	}
 
 	/**

@@ -702,7 +702,8 @@ class Functions {
 	 * Whether the stored plugin and theme lists came from a finished directory check.
 	 *
 	 * Core sets checked and no_update only after api.wordpress.org responds. The
-	 * preflight stamp has neither. An external object cache wins when it holds a list.
+	 * preflight stamp has neither. With an external object cache, a cache miss is
+	 * an empty list. The site option is only the store when that cache is off.
 	 *
 	 * @since 1.3.10
 	 *
@@ -737,14 +738,12 @@ class Functions {
 	 * @return object|null Stored list, or null when nothing is stored.
 	 */
 	private static function stored_update_list( string $key ) {
-		$value = false;
 		if ( wp_using_ext_object_cache() ) {
 			$value = wp_cache_get( $key, 'site-transient' );
+			return is_object( $value ) ? $value : null;
 		}
 
-		if ( ! is_object( $value ) ) {
-			$value = get_site_option( '_site_transient_' . $key );
-		}
+		$value = get_site_option( '_site_transient_' . $key );
 
 		return is_object( $value ) ? $value : null;
 	}
