@@ -34,6 +34,14 @@ class Hide_Blocked_Updates {
 	private static $suspended = false;
 
 	/**
+	 * Property that marks a filtered copy and holds the offers removed from it.
+	 *
+	 * The read filter is only for WordPress's own screens. If that copy is saved,
+	 * the directory id on a removed offer would be deleted with it.
+	 */
+	private const REMOVED_OFFERS_PROPERTY = 'updatebee_removed_offers';
+
+	/**
 	 * Return a class instance.
 	 *
 	 * @return Hide_Blocked_Updates
@@ -72,6 +80,8 @@ class Hide_Blocked_Updates {
 		add_filter( 'site_transient_update_plugins', array( $this, 'filter_plugins' ), PHP_INT_MAX );
 		add_filter( 'site_transient_update_themes', array( $this, 'filter_themes' ), PHP_INT_MAX );
 		add_filter( 'site_transient_update_core', array( $this, 'filter_core' ), PHP_INT_MAX );
+		add_filter( 'pre_set_site_transient_update_plugins', array( $this, 'restore_removed_offers' ) );
+		add_filter( 'pre_set_site_transient_update_themes', array( $this, 'restore_removed_offers' ) );
 	}
 
 	/**
@@ -85,11 +95,12 @@ class Hide_Blocked_Updates {
 			return $updates;
 		}
 
+		$removed = array();
 		$copy    = clone $updates;
-		$changed = $this->remove_blocked_responses( $copy, 'plugin' );
+		$changed = $this->remove_blocked_responses( $copy, 'plugin', $removed );
 		$changed = $this->remove_blocked_translations( $copy ) || $changed;
 
-		return $changed ? $copy : $updates;
+		return $this->filtered_copy( $updates, $copy, $changed, $removed );
 	}
 
 	/**
@@ -103,11 +114,12 @@ class Hide_Blocked_Updates {
 			return $updates;
 		}
 
+		$removed = array();
 		$copy    = clone $updates;
-		$changed = $this->remove_blocked_responses( $copy, 'theme' );
+		$changed = $this->remove_blocked_responses( $copy, 'theme', $removed );
 		$changed = $this->remove_blocked_translations( $copy ) || $changed;
 
-		return $changed ? $copy : $updates;
+		return $this->filtered_copy( $updates, $copy, $changed, $removed );
 	}
 
 	/**
@@ -132,13 +144,68 @@ class Hide_Blocked_Updates {
 	}
 
 	/**
+	 * Return the original transient, or the filtered copy with removed offers remembered.
+	 *
+	 * @param object               $updates Original transient.
+	 * @param object               $copy    Filtered clone.
+	 * @param bool                 $changed Whether the clone differs from the original.
+	 * @param array<string, mixed> $removed Offers removed from the response.
+	 * @return object Transient WordPress should read.
+	 */
+	private function filtered_copy( object $updates, object $copy, bool $changed, array $removed ): object {
+		if ( ! $changed ) {
+			return $updates;
+		}
+
+		if ( array() !== $removed ) {
+			$copy->{self::REMOVED_OFFERS_PROPERTY} = $removed;
+		}
+
+		return $copy;
+	}
+
+	/**
+	 * Put removed offers back when the filtered copy itself is saved.
+	 *
+	 * A transient built by the WordPress.org update check does not carry the marker,
+	 * so that fresh list is stored as-is.
+	 *
+	 * @param mixed $updates Update transient being saved.
+	 * @return mixed Transient to store.
+	 */
+	public function restore_removed_offers( $updates ) {
+		$property = self::REMOVED_OFFERS_PROPERTY;
+		if ( ! is_object( $updates ) || ! isset( $updates->{$property} ) || ! is_array( $updates->{$property} ) ) {
+			return $updates;
+		}
+
+		$removed = $updates->{$property};
+		unset( $updates->{$property} );
+
+		if ( ! isset( $updates->response ) || ! is_array( $updates->response ) ) {
+			$updates->response = array();
+		}
+
+		foreach ( $removed as $path => $offer ) {
+			if ( ! is_string( $path ) || isset( $updates->response[ $path ] ) ) {
+				continue;
+			}
+
+			$updates->response[ $path ] = $offer;
+		}
+
+		return $updates;
+	}
+
+	/**
 	 * Drop plugin or theme offers that UpdateBee has blocked.
 	 *
-	 * @param object $updates Update transient. Cloned by the caller.
-	 * @param string $type    plugin or theme.
+	 * @param object               $updates Update transient. Cloned by the caller.
+	 * @param string               $type    plugin or theme.
+	 * @param array<string, mixed> $removed Offers removed from the response, keyed by plugin file or stylesheet.
 	 * @return bool True when the response list changed.
 	 */
-	private function remove_blocked_responses( object $updates, string $type ): bool {
+	private function remove_blocked_responses( object $updates, string $type, array &$removed ): bool {
 		if ( ! isset( $updates->response ) || ! is_array( $updates->response ) ) {
 			return false;
 		}
@@ -149,6 +216,7 @@ class Hide_Blocked_Updates {
 				return false;
 			}
 
+			$removed           = $updates->response;
 			$updates->response = array();
 			return true;
 		}
@@ -161,6 +229,7 @@ class Hide_Blocked_Updates {
 			}
 
 			if ( Functions::auto_updates_blocked( $path, $type ) ) {
+				$removed[ $path ] = $response[ $path ];
 				unset( $response[ $path ] );
 				$changed = true;
 			}

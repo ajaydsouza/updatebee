@@ -176,6 +176,44 @@ class HideBlockedUpdatesTest extends TestCase {
 	}
 
 	/**
+	 * Saving the filtered copy puts the WordPress.org id back.
+	 *
+	 * A transient that never passed through the read filter is left alone.
+	 */
+	public function test_saving_filtered_copy_restores_wordpress_org_id(): void {
+		$this->set_options(
+			array(
+				'blocked_plugins' => array( 'akismet' ),
+			)
+		);
+
+		$updates                                      = $this->plugin_transient();
+		$updates->response['akismet/akismet.php']->id = 'w.org/plugins/akismet';
+
+		$hide     = $this->hide();
+		$filtered = $hide->filter_plugins( $updates );
+
+		$this->assertArrayNotHasKey( 'akismet/akismet.php', $filtered->response );
+		$this->assertArrayHasKey( 'hello.php', $filtered->response );
+
+		$saved = $hide->restore_removed_offers( $filtered );
+
+		$this->assertSame( $filtered, $saved );
+		$this->assertArrayHasKey( 'akismet/akismet.php', $saved->response );
+		$this->assertSame( 'w.org/plugins/akismet', $saved->response['akismet/akismet.php']->id );
+		$this->assertFalse( isset( $saved->updatebee_removed_offers ) );
+
+		$fresh           = new \stdClass();
+		$fresh->response = array(
+			'hello.php' => (object) array( 'new_version' => '1.8' ),
+		);
+		$untouched       = $hide->restore_removed_offers( $fresh );
+
+		$this->assertSame( $fresh, $untouched );
+		$this->assertArrayNotHasKey( 'akismet/akismet.php', $untouched->response );
+	}
+
+	/**
 	 * The unfiltered bypass still returns a blocked plugin offer.
 	 */
 	public function test_unfiltered_returns_blocked_plugin(): void {
