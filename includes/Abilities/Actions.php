@@ -22,15 +22,23 @@ use UpdateBee\Updates\Init as Updates_Init;
 class Actions {
 
 	/**
-	 * Check for new versions without discarding current offers first.
+	 * Delete the stored update lists and check WordPress.org with other updaters unhooked.
 	 *
-	 * @return array{message: string} Completion message.
+	 * A failed check leaves the lists empty until the next successful check.
+	 * This does not install updates.
+	 *
+	 * @return array{message: string}|\WP_Error Completion message, or an error when the directory lists were not stored.
 	 */
-	public static function refresh_updates(): array {
-		Functions::clear_update_cache( true );
+	public static function refresh_updates(): array|\WP_Error {
+		if ( ! Functions::refresh_update_lists() ) {
+			return new \WP_Error(
+				'updatebee_update_check_failed',
+				__( 'WordPress.org did not return update data. The lists stay empty until a later successful check.', 'updatebee' )
+			);
+		}
 
 		return array(
-			'message' => __( 'Updates have been force refreshed.', 'updatebee' ),
+			'message' => __( 'Updates have been refreshed.', 'updatebee' ),
 		);
 	}
 

@@ -249,7 +249,7 @@ class Registry {
 		self::register(
 			'refresh-updates',
 			__( 'Refresh Updates', 'updatebee' ),
-			__( 'Clears the WordPress update cache and checks core, plugins, and themes for new versions. This does not install updates or change installed versions.', 'updatebee' ),
+			__( 'Deletes the stored plugin, theme, and core update lists, then checks WordPress.org with other updaters unhooked for that request. If the check does not finish, the lists stay empty until a later successful check. This does not install updates.', 'updatebee' ),
 			array( Actions::class, 'refresh_updates' ),
 			self::annotations( false, false, true ),
 			self::message_schema()
