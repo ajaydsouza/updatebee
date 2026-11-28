@@ -1557,6 +1557,9 @@ const PluginsList = ( props: {
 										updatesFullyBlocked={
 											'blocked' === autoUpdatesStatus
 										}
+										versionControlled={
+											plugin.VersionControlled
+										}
 										disabled={ isBusy }
 										onUpdated={ ( version ) => {
 											onPluginUpdated(

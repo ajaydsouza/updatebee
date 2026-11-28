@@ -104,12 +104,13 @@ class SkipVersionTest extends TestCase {
 	}
 
 	/**
-	 * A blocked item cannot be updated now.
+	 * A blocked or version-controlled item cannot be updated now.
 	 */
 	public function test_block_prevents_update_now(): void {
-		$this->assertFalse( Upcoming::allows_manual_update( true, true, false, true ) );
-		$this->assertFalse( Upcoming::allows_manual_update( true, false, true, true ) );
-		$this->assertTrue( Upcoming::allows_manual_update( true, false, false, true ) );
+		$this->assertFalse( Upcoming::allows_manual_update( true, true, false, true, false ) );
+		$this->assertFalse( Upcoming::allows_manual_update( true, false, true, true, false ) );
+		$this->assertFalse( Upcoming::allows_manual_update( true, false, false, true, true ) );
+		$this->assertTrue( Upcoming::allows_manual_update( true, false, false, true, false ) );
 	}
 
 	/**

@@ -12,6 +12,7 @@ use ReflectionClass;
 use UpdateBee\Options;
 use UpdateBee\Updates\Delay_Updates;
 use UpdateBee\Updates\Upcoming;
+use UpdateBee\Updates\Version_Controlled;
 
 /**
  * Upcoming list filtering.
@@ -19,9 +20,22 @@ use UpdateBee\Updates\Upcoming;
 class UpcomingTest extends TestCase {
 
 	/**
-	 * Clear option and delay state after each test.
+	 * Directories and files created by a test.
+	 *
+	 * @var array<int, string>
+	 */
+	private $created = array();
+
+	/**
+	 * Clear option, delay, and fixture state after each test.
 	 */
 	protected function tearDown(): void {
+		foreach ( array_reverse( $this->created ) as $path ) {
+			$this->remove_path( $path );
+		}
+		$this->created = array();
+		unset( $GLOBALS['updatebee_test_installed_files'] );
+		Version_Controlled::flush_cache();
 		Options::flush_cache();
 		$this->reset_delay_singleton();
 		parent::tearDown();
@@ -160,13 +174,222 @@ class UpcomingTest extends TestCase {
 	}
 
 	/**
+	 * A major update stays off the schedule while patches only is on.
+	 */
+	public function test_non_patch_is_held_by_patch_only_policy(): void {
+		$stamp = time();
+		$this->stub_site_clock();
+		$this->stub_list_helpers(
+			array(
+				'plugin_auto_updates_patches_only' => 'on',
+				'delay_updates'                    => 1,
+			),
+			$this->hello_offer( '2.0.0' ),
+			$this->hello_stamp( $stamp, '2.0.0' ),
+			$this->hello_plugin( '1.0.0' )
+		);
+
+		$row = $this->row_by_id( Upcoming::get_list(), 'hello.php' );
+
+		$this->assertSame( '1.0.0', $row['FromVersion'] );
+		$this->assertSame( '2.0.0', $row['ToVersion'] );
+		$this->assertSame( 'scheduled', $row['Status'] );
+		$this->assertSame( 'Held by patch-only policy', $row['Schedule'] );
+		$this->assertNotSame(
+			gmdate( 'Y-m-d H:i', $stamp + DAY_IN_SECONDS ),
+			$row['Schedule']
+		);
+	}
+
+	/**
+	 * A patch under the same policy still shows its install time.
+	 */
+	public function test_patch_keeps_its_install_time_when_patches_only(): void {
+		$stamp = time();
+		$this->stub_site_clock();
+		$this->stub_list_helpers(
+			array(
+				'plugin_auto_updates_patches_only' => 'on',
+				'delay_updates'                    => 1,
+			),
+			$this->hello_offer( '1.0.1' ),
+			$this->hello_stamp( $stamp, '1.0.1' ),
+			$this->hello_plugin( '1.0.0' )
+		);
+
+		$row = $this->row_by_id( Upcoming::get_list(), 'hello.php' );
+
+		$this->assertSame(
+			gmdate( 'Y-m-d H:i', $stamp + DAY_IN_SECONDS ),
+			$row['Schedule']
+		);
+	}
+
+	/**
+	 * A matching upgrade notice still receives an install time.
+	 */
+	public function test_upgrade_notice_keyword_keeps_a_non_patch_on_the_schedule(): void {
+		$stamp = time();
+		$this->stub_site_clock();
+		MonkeyFunctions\when( 'wp_strip_all_tags' )->returnArg( 1 );
+		$this->stub_list_helpers(
+			array(
+				'plugin_auto_updates_patches_only' => 'on',
+				'upgrade_notice_keywords_enabled'  => true,
+				'delay_updates'                    => 1,
+			),
+			$this->hello_offer( '2.0.0', 'This release fixes a security issue.' ),
+			$this->hello_stamp( $stamp, '2.0.0' ),
+			$this->hello_plugin( '1.0.0' )
+		);
+
+		$row = $this->row_by_id( Upcoming::get_list(), 'hello.php' );
+
+		$this->assertSame(
+			gmdate( 'Y-m-d H:i', $stamp + DAY_IN_SECONDS ),
+			$row['Schedule']
+		);
+	}
+
+	/**
+	 * An explicit version skip stays visible when the patch-only policy also holds the offer.
+	 */
+	public function test_skipped_non_patch_stays_skipped(): void {
+		$this->stub_list_helpers(
+			array(
+				'plugin_auto_updates_patches_only' => 'on',
+				'skipped_plugin_versions'          => array(
+					'hello.php' => '2.0.0',
+				),
+				'delay_updates'                    => 1,
+			),
+			$this->hello_offer( '2.0.0' ),
+			$this->hello_stamp( time(), '2.0.0' ),
+			$this->hello_plugin( '1.0.0' )
+		);
+
+		$row = $this->row_by_id( Upcoming::get_list(), 'hello.php' );
+
+		$this->assertTrue( $row['Skipped'] );
+		$this->assertSame( 'skipped', $row['Status'] );
+		$this->assertSame( 'Skipped', $row['Schedule'] );
+	}
+
+	/**
+	 * A plugin on the per-item patches list is held the same way as the site-wide setting.
+	 */
+	public function test_per_plugin_patches_list_holds_a_non_patch(): void {
+		$stamp = time();
+		$this->stub_site_clock();
+		$this->stub_list_helpers(
+			array(
+				'plugin_auto_updates_patches_only' => 'off',
+				'auto_update_plugins_patches'      => array( 'hello.php' ),
+				'delay_updates'                    => 1,
+			),
+			$this->hello_offer( '2.0.0' ),
+			$this->hello_stamp( $stamp, '2.0.0' ),
+			$this->hello_plugin( '1.0.0' )
+		);
+
+		$row = $this->row_by_id( Upcoming::get_list(), 'hello.php' );
+
+		$this->assertSame( 'Held by patch-only policy', $row['Schedule'] );
+		$this->assertNotSame(
+			gmdate( 'Y-m-d H:i', $stamp + DAY_IN_SECONDS ),
+			$row['Schedule']
+		);
+	}
+
+	/**
+	 * A plugin directory with a .git marker cannot be updated now.
+	 */
+	public function test_git_checkout_hides_update_now(): void {
+		$this->ensure_plugin_dir();
+		$git = $this->plugin_directory( 'ub-upcoming-git' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable checkout marker.
+		mkdir( $git . '/.git' );
+		$this->plugin_directory( 'ub-upcoming-plain' );
+		Version_Controlled::flush_cache();
+
+		$this->stub_list_helpers(
+			array(),
+			array(
+				'ub-upcoming-git/ub-upcoming-git.php'     => (object) array(
+					'new_version' => '2.0.0',
+					'package'     => 'https://downloads.example.com/git.zip',
+				),
+				'ub-upcoming-plain/ub-upcoming-plain.php' => (object) array(
+					'new_version' => '2.0.0',
+					'package'     => 'https://downloads.example.com/plain.zip',
+				),
+			),
+			array(),
+			array(
+				'ub-upcoming-git/ub-upcoming-git.php'     => array(
+					'Name'    => 'Git Plugin',
+					'Version' => '1.0.0',
+				),
+				'ub-upcoming-plain/ub-upcoming-plain.php' => array(
+					'Name'    => 'Plain Plugin',
+					'Version' => '1.0.0',
+				),
+			)
+		);
+
+		$list  = Upcoming::get_list();
+		$git   = $this->row_by_id( $list, 'ub-upcoming-git/ub-upcoming-git.php' );
+		$plain = $this->row_by_id( $list, 'ub-upcoming-plain/ub-upcoming-plain.php' );
+
+		$this->assertSame( 'Version controlled', $git['Schedule'] );
+		$this->assertTrue( $git['HasPackage'] );
+		$this->assertFalse( $git['CanUpdate'] );
+		$this->assertTrue( $plain['HasPackage'] );
+		$this->assertTrue( $plain['CanUpdate'] );
+	}
+
+	/**
+	 * A Composer install path cannot be updated now.
+	 */
+	public function test_composer_install_path_hides_update_now(): void {
+		$this->ensure_plugin_dir();
+		$directory = $this->plugin_directory( 'ub-upcoming-composer' );
+		$this->point_manifest_at( array( $directory ) );
+		Version_Controlled::flush_cache();
+
+		$this->stub_list_helpers(
+			array(),
+			array(
+				'ub-upcoming-composer/ub-upcoming-composer.php' => (object) array(
+					'new_version' => '2.0.0',
+					'package'     => 'https://downloads.example.com/composer.zip',
+				),
+			),
+			array(),
+			array(
+				'ub-upcoming-composer/ub-upcoming-composer.php' => array(
+					'Name'    => 'Composer Plugin',
+					'Version' => '1.0.0',
+				),
+			)
+		);
+
+		$row = $this->row_by_id( Upcoming::get_list(), 'ub-upcoming-composer/ub-upcoming-composer.php' );
+
+		$this->assertSame( 'Version controlled', $row['Schedule'] );
+		$this->assertTrue( $row['HasPackage'] );
+		$this->assertFalse( $row['CanUpdate'] );
+	}
+
+	/**
 	 * Stub the WordPress calls used while building upcoming rows.
 	 *
-	 * @param array<string, mixed>       $options         Stored updatebee_options values.
-	 * @param array<string, object>|null $plugin_response Pending plugin offers. Null uses the default offers.
-	 * @param array<string, mixed>       $plugin_stamps   First-seen plugin update stamps.
+	 * @param array<string, mixed>                      $options         Stored updatebee_options values.
+	 * @param array<string, object>|null                $plugin_response Pending plugin offers. Null uses the default offers.
+	 * @param array<string, mixed>                      $plugin_stamps   First-seen plugin update stamps.
+	 * @param array<string, array<string, string>>|null $installed       Installed plugins. Null uses the default plugins.
 	 */
-	private function stub_list_helpers( array $options, ?array $plugin_response = null, array $plugin_stamps = array() ): void {
+	private function stub_list_helpers( array $options, ?array $plugin_response = null, array $plugin_stamps = array(), ?array $installed = null ): void {
 		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
 			define( 'WP_PLUGIN_DIR', ABSPATH . 'wp-content/plugins' );
 		}
@@ -185,7 +408,15 @@ class UpcomingTest extends TestCase {
 		MonkeyFunctions\when( 'current_user_can' )->justReturn( true );
 		MonkeyFunctions\when( 'wp_get_scheduled_event' )->justReturn( false );
 		MonkeyFunctions\when( 'wp_get_themes' )->justReturn( array() );
-		MonkeyFunctions\when( 'apply_filters' )->returnArg( 2 );
+		MonkeyFunctions\when( 'apply_filters' )->alias(
+			static function ( $hook, $value ) {
+				if ( 'updatebee_composer_installed_files' === $hook && isset( $GLOBALS['updatebee_test_installed_files'] ) && is_array( $GLOBALS['updatebee_test_installed_files'] ) ) {
+					return $GLOBALS['updatebee_test_installed_files'];
+				}
+
+				return $value;
+			}
+		);
 		MonkeyFunctions\when( 'wp_parse_args' )->alias(
 			static function ( $args, $defaults ) {
 				if ( ! is_array( $args ) ) {
@@ -212,18 +443,17 @@ class UpcomingTest extends TestCase {
 			}
 		);
 		Options::flush_cache();
-		MonkeyFunctions\when( 'get_plugins' )->justReturn(
-			array(
-				'akismet/akismet.php' => array(
-					'Name'    => 'Akismet',
-					'Version' => '5.0',
-				),
-				'hello.php'           => array(
-					'Name'    => 'Hello Dolly',
-					'Version' => '1.0',
-				),
-			)
+		$installed = $installed ?? array(
+			'akismet/akismet.php' => array(
+				'Name'    => 'Akismet',
+				'Version' => '5.0',
+			),
+			'hello.php'           => array(
+				'Name'    => 'Hello Dolly',
+				'Version' => '1.0',
+			),
 		);
+		MonkeyFunctions\when( 'get_plugins' )->justReturn( $installed );
 		MonkeyFunctions\when( 'get_plugin_data' )->alias(
 			static function ( $plugin_file ) {
 				if ( str_contains( (string) $plugin_file, 'akismet' ) ) {
@@ -257,6 +487,82 @@ class UpcomingTest extends TestCase {
 	}
 
 	/**
+	 * Format timestamps with a fixed site clock.
+	 */
+	private function stub_site_clock(): void {
+		MonkeyFunctions\when( 'get_option' )->alias(
+			static function ( $key ) {
+				if ( 'date_format' === $key ) {
+					return 'Y-m-d';
+				}
+
+				if ( 'time_format' === $key ) {
+					return 'H:i';
+				}
+
+				return false;
+			}
+		);
+		MonkeyFunctions\when( 'wp_date' )->alias(
+			static function ( $format, $timestamp ) {
+				return gmdate( (string) $format, (int) $timestamp );
+			}
+		);
+	}
+
+	/**
+	 * Installed Hello Dolly at one version.
+	 *
+	 * @param string $version Installed version.
+	 * @return array<string, array<string, string>> Plugins.
+	 */
+	private function hello_plugin( string $version ): array {
+		return array(
+			'hello.php' => array(
+				'Name'    => 'Hello Dolly',
+				'Version' => $version,
+			),
+		);
+	}
+
+	/**
+	 * One Hello Dolly offer.
+	 *
+	 * @param string $version Offered version.
+	 * @param string $notice  Upgrade notice. Empty when the offer has none.
+	 * @return array<string, object> Plugin update response.
+	 */
+	private function hello_offer( string $version, string $notice = '' ): array {
+		$offer = array(
+			'new_version' => $version,
+			'package'     => 'https://downloads.example.com/hello.zip',
+		);
+		if ( '' !== $notice ) {
+			$offer['upgrade_notice'] = $notice;
+		}
+
+		return array(
+			'hello.php' => (object) $offer,
+		);
+	}
+
+	/**
+	 * First-seen stamp for Hello Dolly.
+	 *
+	 * @param int    $stamp   Unix timestamp when the offer was first seen.
+	 * @param string $version Offered version.
+	 * @return array<string, array<string, int|string>> Stamps.
+	 */
+	private function hello_stamp( int $stamp, string $version ): array {
+		return array(
+			'hello.php' => array(
+				'version' => $version,
+				'time'    => $stamp,
+			),
+		);
+	}
+
+	/**
 	 * One upcoming row by asset id.
 	 *
 	 * @param array<string, mixed> $payload Upcoming list payload.
@@ -274,6 +580,112 @@ class UpcomingTest extends TestCase {
 		$this->fail( 'Upcoming row was not found.' );
 
 		return array();
+	}
+
+	/**
+	 * Make sure the plugin directory constant points at the fixture root.
+	 */
+	private function ensure_plugin_dir(): void {
+		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
+			define( 'WP_PLUGIN_DIR', ABSPATH . 'wp-content/plugins' );
+		}
+	}
+
+	/**
+	 * Create a plugin directory under WP_PLUGIN_DIR.
+	 *
+	 * @param string $slug Plugin directory name.
+	 * @return string Absolute directory.
+	 */
+	private function plugin_directory( string $slug ): string {
+		$directory = rtrim( WP_PLUGIN_DIR, '/\\' ) . '/' . $slug;
+		$this->make_directory( $directory );
+
+		return $directory;
+	}
+
+	/**
+	 * Point the Composer manifest filter at these directories.
+	 *
+	 * @param array<int, string> $directories Absolute install paths.
+	 */
+	private function point_manifest_at( array $directories ): void {
+		$base = sys_get_temp_dir() . '/updatebee-upcoming-' . uniqid( '', true ) . '/vendor/composer';
+		$this->make_directory( $base );
+
+		$packages = array();
+		foreach ( $directories as $directory ) {
+			$real = realpath( $directory );
+			if ( ! is_string( $real ) ) {
+				continue;
+			}
+
+			$packages[] = array(
+				'name'         => 'acme/' . basename( $real ),
+				'install-path' => $real,
+			);
+		}
+
+		$file = $base . '/installed.json';
+		// phpcs:disable WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents,WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Disposable Composer manifest.
+		file_put_contents(
+			$file,
+			(string) json_encode(
+				array(
+					'packages' => $packages,
+				)
+			)
+		);
+		// phpcs:enable WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents,WordPress.WP.AlternativeFunctions.json_encode_json_encode
+		$this->created[]                           = dirname( $base, 2 );
+		$GLOBALS['updatebee_test_installed_files'] = array( $file );
+		Version_Controlled::flush_cache();
+	}
+
+	/**
+	 * Create a directory and remember it for cleanup.
+	 *
+	 * @param string $directory Absolute path.
+	 */
+	private function make_directory( string $directory ): void {
+		if ( is_dir( $directory ) ) {
+			return;
+		}
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable fixture directory.
+		mkdir( $directory, 0777, true );
+		$this->created[] = $directory;
+	}
+
+	/**
+	 * Delete a file or directory tree.
+	 *
+	 * @param string $path Absolute path.
+	 */
+	private function remove_path( string $path ): void {
+		if ( is_link( $path ) || is_file( $path ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Disposable fixture cleanup.
+			unlink( $path );
+			return;
+		}
+
+		if ( ! is_dir( $path ) ) {
+			return;
+		}
+
+		$items = scandir( $path );
+		if ( is_array( $items ) ) {
+			foreach ( $items as $item ) {
+				if ( '.' === $item || '..' === $item ) {
+					continue;
+				}
+
+				$this->remove_path( $path . '/' . $item );
+			}
+		}
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Disposable fixture cleanup.
+		rmdir( $path );
 	}
 
 	/**

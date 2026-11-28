@@ -215,7 +215,7 @@ class Ajax {
 			array(
 				'message' => $this->get_posted_enabled()
 					? __( 'This plugin version will be skipped.', 'updatebee' )
-					: __( 'This plugin version is scheduled again.', 'updatebee' ),
+					: __( 'This plugin version skip has been removed.', 'updatebee' ),
 			)
 		);
 	}
@@ -252,7 +252,7 @@ class Ajax {
 			array(
 				'message' => $this->get_posted_enabled()
 					? __( 'This theme version will be skipped.', 'updatebee' )
-					: __( 'This theme version is scheduled again.', 'updatebee' ),
+					: __( 'This theme version skip has been removed.', 'updatebee' ),
 			)
 		);
 	}
@@ -1854,6 +1854,14 @@ class Ajax {
 			);
 		}
 
+		if ( Version_Controlled::is_plugin( $file ) ) {
+			wp_send_json_error(
+				array(
+					'message' => __( 'This plugin is version controlled.', 'updatebee' ),
+				)
+			);
+		}
+
 		$updated = $this->run_plugin_upgrade( $file );
 		if ( ! $this->manual_update_succeeded( $updated['result'], $file ) ) {
 			wp_send_json_error(
@@ -1899,6 +1907,14 @@ class Ajax {
 			wp_send_json_error(
 				array(
 					'message' => __( 'Theme updates are blocked.', 'updatebee' ),
+				)
+			);
+		}
+
+		if ( Version_Controlled::is_theme( $stylesheet ) ) {
+			wp_send_json_error(
+				array(
+					'message' => __( 'This theme is version controlled.', 'updatebee' ),
 				)
 			);
 		}

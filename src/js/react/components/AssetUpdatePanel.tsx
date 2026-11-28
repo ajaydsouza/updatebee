@@ -28,6 +28,7 @@ type AssetUpdatePanelProps = {
 	update: AssetUpdate;
 	blocked: boolean;
 	updatesFullyBlocked: boolean;
+	versionControlled?: boolean;
 	disabled?: boolean;
 	onUpdated: ( version: string ) => void;
 	onBusy: ( busy: boolean ) => void;
@@ -46,6 +47,7 @@ const AssetUpdatePanel = ( props: AssetUpdatePanelProps ) => {
 		update,
 		blocked,
 		updatesFullyBlocked,
+		versionControlled = false,
 		disabled = false,
 		onUpdated,
 		onBusy,
@@ -56,7 +58,11 @@ const AssetUpdatePanel = ( props: AssetUpdatePanelProps ) => {
 	const [ skipped, setSkipped ] = useState( Boolean( update.skipped ) );
 	const updatesBlocked = blocked || updatesFullyBlocked;
 	const canUpdate =
-		update.has_package && ! updatesBlocked && ! disabled && ! isUpdating;
+		update.has_package &&
+		! updatesBlocked &&
+		! versionControlled &&
+		! disabled &&
+		! isUpdating;
 
 	let reason = '';
 	if ( updatesFullyBlocked ) {
@@ -75,6 +81,11 @@ const AssetUpdatePanel = ( props: AssetUpdatePanelProps ) => {
 						'Unblock updates before updating this theme.',
 						'updatebee'
 					);
+	} else if ( versionControlled ) {
+		reason =
+			'plugin' === kind
+				? __( 'This plugin is version controlled.', 'updatebee' )
+				: __( 'This theme is version controlled.', 'updatebee' );
 	} else if ( ! update.has_package ) {
 		reason = __( 'This update has no installable package.', 'updatebee' );
 	}
@@ -119,7 +130,7 @@ const AssetUpdatePanel = ( props: AssetUpdatePanelProps ) => {
 						( nextSkipped
 							? __( 'This version will be skipped.', 'updatebee' )
 							: __(
-									'This version is scheduled again.',
+									'This version skip has been removed.',
 									'updatebee'
 								) ),
 					'success'
@@ -157,6 +168,7 @@ const AssetUpdatePanel = ( props: AssetUpdatePanelProps ) => {
 			! update.has_package ||
 			blocked ||
 			updatesFullyBlocked ||
+			versionControlled ||
 			disabled ||
 			isUpdating
 		) {
@@ -216,6 +228,7 @@ const AssetUpdatePanel = ( props: AssetUpdatePanelProps ) => {
 		update.new_version,
 		update.nonce,
 		updatesFullyBlocked,
+		versionControlled,
 	] );
 
 	return (
@@ -242,14 +255,14 @@ const AssetUpdatePanel = ( props: AssetUpdatePanelProps ) => {
 				loading={ isSkipping }
 				loadingAnnouncement={
 					skipped
-						? __( 'Scheduling this version…', 'updatebee' )
+						? __( 'Removing this version skip…', 'updatebee' )
 						: __( 'Skipping this version…', 'updatebee' )
 				}
 				disabled={ disabled || isUpdating || isSkipping }
 				onClick={ handleSkip }
 			>
 				{ skipped
-					? __( 'Schedule update', 'updatebee' )
+					? __( 'Undo skip', 'updatebee' )
 					: __( 'Skip this version', 'updatebee' ) }
 			</Button>
 			<Button

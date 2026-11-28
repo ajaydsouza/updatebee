@@ -39,7 +39,7 @@ export const getUpcomingActions = (
 		},
 		{
 			id: 'schedule-version',
-			label: __( 'Schedule update', 'updatebee' ),
+			label: __( 'Undo skip', 'updatebee' ),
 			icon: scheduled,
 			supportsBulk: false,
 			isEligible: ( item ) => item.Skipped,
