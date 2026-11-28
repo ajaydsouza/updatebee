@@ -566,7 +566,7 @@ const ToolsMain = () => {
 					<Card.Content className="updatebee-tools-card-content">
 						<p className="updatebee-tools-card-description">
 							{ __(
-								'Clears the WordPress update cache and checks WordPress.org again for core, plugin, and theme updates. This runs immediately and may take a moment on large sites.',
+								'Deletes the stored plugin, theme, and core update lists, then checks WordPress.org with other updaters unhooked for that request. Nothing is installed. If the check does not finish, the lists stay empty until a later successful check.',
 								'updatebee'
 							) }
 						</p>

@@ -622,6 +622,133 @@ class Functions {
 	}
 
 	/**
+	 * Delete the stored update lists and check WordPress.org with other updaters unhooked.
+	 *
+	 * WordPress saves the plugin list twice. An updater on that save can call its own
+	 * store before the directory request and leave the preflight stamp in place.
+	 * Those save hooks are removed for this check and restored afterward. A failed
+	 * check leaves the lists empty until the next successful check.
+	 *
+	 * @since 1.3.10
+	 *
+	 * @return bool Whether the plugin and theme lists are a finished directory payload.
+	 */
+	public static function refresh_update_lists(): bool {
+		$extend_timeout = static function ( array $args, string $url ): array {
+			if ( false !== strpos( $url, 'api.wordpress.org' ) ) {
+				$args['timeout'] = 30;
+			}
+
+			return $args;
+		};
+
+		add_filter( 'http_request_args', $extend_timeout, 10, 2 );
+		wp_clean_update_cache();
+
+		$saved = self::lift_directory_update_filters();
+		try {
+			wp_update_plugins();
+			wp_update_themes();
+			wp_version_check();
+		} finally {
+			self::restore_directory_update_filters( $saved );
+			remove_filter( 'http_request_args', $extend_timeout, 10 );
+		}
+
+		return self::directory_update_lists_stored();
+	}
+
+	/**
+	 * Take plugin and theme update-save hooks off for one directory check.
+	 *
+	 * @since 1.3.10
+	 *
+	 * @return array<string, mixed> Hook objects to put back, keyed by hook name.
+	 */
+	private static function lift_directory_update_filters(): array {
+		$saved = array();
+		$hooks = array(
+			'pre_set_site_transient_update_plugins',
+			'pre_set_site_transient_update_themes',
+		);
+		foreach ( $hooks as $hook ) {
+			if ( ! isset( $GLOBALS['wp_filter'][ $hook ] ) ) {
+				continue;
+			}
+
+			$saved[ $hook ] = $GLOBALS['wp_filter'][ $hook ];
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Other updaters are unhooked only while this directory check runs.
+			unset( $GLOBALS['wp_filter'][ $hook ] );
+		}
+
+		return $saved;
+	}
+
+	/**
+	 * Put plugin and theme update-save hooks back after a directory check.
+	 *
+	 * @since 1.3.10
+	 *
+	 * @param array<string, mixed> $saved Hook objects from lift_directory_update_filters().
+	 */
+	private static function restore_directory_update_filters( array $saved ): void {
+		foreach ( $saved as $hook => $hook_object ) {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Put the updater hooks back after the directory check.
+			$GLOBALS['wp_filter'][ $hook ] = $hook_object;
+		}
+	}
+
+	/**
+	 * Whether the stored plugin and theme lists came from a finished directory check.
+	 *
+	 * Core sets checked and no_update only after api.wordpress.org responds. The
+	 * preflight stamp has neither. With an external object cache, a cache miss is
+	 * an empty list. The site option is only the store when that cache is off.
+	 *
+	 * @since 1.3.10
+	 *
+	 * @return bool True when both lists have those arrays.
+	 */
+	private static function directory_update_lists_stored(): bool {
+		foreach ( array( 'update_plugins', 'update_themes' ) as $key ) {
+			$list = self::stored_update_list( $key );
+			if ( ! is_object( $list ) ) {
+				return false;
+			}
+
+			$fields = get_object_vars( $list );
+			if ( ! isset( $fields['checked'], $fields['no_update'] ) ) {
+				return false;
+			}
+
+			if ( ! is_array( $fields['checked'] ) || ! is_array( $fields['no_update'] ) ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Stored plugin or theme update list, without filters that hide offers on read.
+	 *
+	 * @since 1.3.10
+	 *
+	 * @param string $key Transient key, update_plugins or update_themes.
+	 * @return object|null Stored list, or null when nothing is stored.
+	 */
+	private static function stored_update_list( string $key ) {
+		if ( wp_using_ext_object_cache() ) {
+			$value = wp_cache_get( $key, 'site-transient' );
+			return is_object( $value ) ? $value : null;
+		}
+
+		$value = get_site_option( '_site_transient_' . $key );
+
+		return is_object( $value ) ? $value : null;
+	}
+
+	/**
 	 * Checks to see if an asset is blocked from updates or not.
 	 *
 	 * @since 1.0.0

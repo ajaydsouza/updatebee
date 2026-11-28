@@ -33,6 +33,7 @@ const path = require( 'path' );
 module.exports = function ( grunt ) {
 	const sharedZipFiles = [
 		{ src: [ 'updatebee.php' ], dest: 'updatebee/', filter: 'isFile' },
+		{ src: [ 'readme.txt' ], dest: 'updatebee/', filter: 'isFile' },
 		{ src: [ 'LICENSE' ], dest: 'updatebee/', filter: 'isFile' },
 		{ src: [ 'includes/**' ], dest: 'updatebee/' },
 		{ src: [ 'updater/**' ], dest: 'updatebee/' },

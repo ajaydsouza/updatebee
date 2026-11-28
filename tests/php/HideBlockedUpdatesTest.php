@@ -103,6 +103,35 @@ class HideBlockedUpdatesTest extends TestCase {
 	}
 
 	/**
+	 * A fully blocked theme list restores a numeric directory key without replacing a newer offer.
+	 */
+	public function test_fully_blocked_themes_restore_numeric_directory_key(): void {
+		$this->set_options(
+			array(
+				'theme_updates_disabled' => 'on',
+			)
+		);
+
+		$updates           = new \stdClass();
+		$updates->response = array(
+			'2024'             => (object) array( 'id' => 'w.org/themes/2024' ),
+			'twentytwentyfive' => (object) array( 'id' => 'w.org/themes/twentytwentyfive' ),
+		);
+
+		$hide     = $this->hide();
+		$filtered = $hide->filter_themes( $updates );
+
+		$this->assertSame( array(), $filtered->response );
+
+		$replacement              = (object) array( 'id' => 'replacement' );
+		$filtered->response[2024] = $replacement;
+		$saved                    = $hide->restore_removed_offers( $filtered );
+
+		$this->assertSame( $replacement, $saved->response[2024] );
+		$this->assertSame( 'w.org/themes/twentytwentyfive', $saved->response['twentytwentyfive']->id );
+	}
+
+	/**
 	 * A blocked locale is removed and other locales stay.
 	 */
 	public function test_blocked_locale_is_removed_from_translations(): void {
@@ -173,6 +202,44 @@ class HideBlockedUpdatesTest extends TestCase {
 		$this->assertNotSame( $updates, $filtered );
 		$this->assertArrayHasKey( 'akismet/akismet.php', $updates->response );
 		$this->assertArrayNotHasKey( 'akismet/akismet.php', $filtered->response );
+	}
+
+	/**
+	 * Saving the filtered copy puts the WordPress.org id back.
+	 *
+	 * A transient that never passed through the read filter is left alone.
+	 */
+	public function test_saving_filtered_copy_restores_wordpress_org_id(): void {
+		$this->set_options(
+			array(
+				'blocked_plugins' => array( 'akismet' ),
+			)
+		);
+
+		$updates                                      = $this->plugin_transient();
+		$updates->response['akismet/akismet.php']->id = 'w.org/plugins/akismet';
+
+		$hide     = $this->hide();
+		$filtered = $hide->filter_plugins( $updates );
+
+		$this->assertArrayNotHasKey( 'akismet/akismet.php', $filtered->response );
+		$this->assertArrayHasKey( 'hello.php', $filtered->response );
+
+		$saved = $hide->restore_removed_offers( $filtered );
+
+		$this->assertSame( $filtered, $saved );
+		$this->assertArrayHasKey( 'akismet/akismet.php', $saved->response );
+		$this->assertSame( 'w.org/plugins/akismet', $saved->response['akismet/akismet.php']->id );
+		$this->assertFalse( isset( $saved->updatebee_removed_offers ) );
+
+		$fresh           = new \stdClass();
+		$fresh->response = array(
+			'hello.php' => (object) array( 'new_version' => '1.8' ),
+		);
+		$untouched       = $hide->restore_removed_offers( $fresh );
+
+		$this->assertSame( $fresh, $untouched );
+		$this->assertArrayNotHasKey( 'akismet/akismet.php', $untouched->response );
 	}
 
 	/**

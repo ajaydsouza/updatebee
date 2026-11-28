@@ -127,6 +127,181 @@ class FunctionsTest extends TestCase {
 	}
 
 	/**
+	 * Refresh deletes the stored lists before the directory check and passes no extra stats.
+	 */
+	public function test_refresh_update_lists_deletes_before_checking(): void {
+		$calls = array();
+		$this->stub_refresh_request_filters();
+		MonkeyFunctions\when( 'wp_clean_update_cache' )->alias(
+			static function () use ( &$calls ) {
+				$calls[] = array( 'clean' );
+			}
+		);
+		MonkeyFunctions\when( 'wp_update_plugins' )->alias(
+			static function () use ( &$calls ) {
+				$calls[] = array( 'plugins', func_get_args() );
+			}
+		);
+		MonkeyFunctions\when( 'wp_update_themes' )->alias(
+			static function () use ( &$calls ) {
+				$calls[] = array( 'themes', func_get_args() );
+			}
+		);
+		MonkeyFunctions\when( 'wp_version_check' )->alias(
+			static function () use ( &$calls ) {
+				$calls[] = array( 'version', func_get_args() );
+			}
+		);
+		$this->stub_stored_directory_lists( false );
+
+		Functions::refresh_update_lists();
+
+		$this->assertSame(
+			array(
+				array( 'clean' ),
+				array( 'plugins', array() ),
+				array( 'themes', array() ),
+				array( 'version', array() ),
+			),
+			$calls
+		);
+	}
+
+	/**
+	 * Other updaters are unhooked while the directory check runs, then restored.
+	 */
+	public function test_refresh_update_lists_restores_update_save_hooks(): void {
+		$plugins_hook = 'pre_set_site_transient_update_plugins';
+		$themes_hook  = 'pre_set_site_transient_update_themes';
+		$plugins      = new \stdClass();
+		$themes       = new \stdClass();
+		$this->set_saved_update_filter( $plugins_hook, $plugins );
+		$this->set_saved_update_filter( $themes_hook, $themes );
+
+		$seen_plugins = 'missing';
+		$seen_themes  = 'missing';
+		$this->stub_refresh_request_filters();
+		MonkeyFunctions\when( 'wp_clean_update_cache' )->justReturn( null );
+		MonkeyFunctions\when( 'wp_version_check' )->justReturn( null );
+		MonkeyFunctions\when( 'wp_update_plugins' )->alias(
+			static function () use ( &$seen_plugins, $plugins_hook ) {
+				$seen_plugins = $GLOBALS['wp_filter'][ $plugins_hook ] ?? null;
+			}
+		);
+		MonkeyFunctions\when( 'wp_update_themes' )->alias(
+			static function () use ( &$seen_themes, $themes_hook ) {
+				$seen_themes = $GLOBALS['wp_filter'][ $themes_hook ] ?? null;
+			}
+		);
+		$this->stub_stored_directory_lists( false );
+
+		Functions::refresh_update_lists();
+
+		$this->assertNull( $seen_plugins );
+		$this->assertNull( $seen_themes );
+		$this->assertSame( $plugins, $GLOBALS['wp_filter'][ $plugins_hook ] );
+		$this->assertSame( $themes, $GLOBALS['wp_filter'][ $themes_hook ] );
+
+		unset( $GLOBALS['wp_filter'][ $plugins_hook ], $GLOBALS['wp_filter'][ $themes_hook ] );
+	}
+
+	/**
+	 * Directory requests get 30 seconds. Other hosts keep the timeout they were given.
+	 */
+	public function test_refresh_update_lists_extends_directory_timeout(): void {
+		$callback = null;
+		MonkeyFunctions\when( 'add_filter' )->alias(
+			static function ( $hook, $filter_callback ) use ( &$callback ) {
+				if ( 'http_request_args' === $hook ) {
+					$callback = $filter_callback;
+				}
+			}
+		);
+		MonkeyFunctions\when( 'remove_filter' )->justReturn( true );
+		MonkeyFunctions\when( 'wp_clean_update_cache' )->justReturn( null );
+		MonkeyFunctions\when( 'wp_update_plugins' )->justReturn( null );
+		MonkeyFunctions\when( 'wp_update_themes' )->justReturn( null );
+		MonkeyFunctions\when( 'wp_version_check' )->justReturn( null );
+		$this->stub_stored_directory_lists( false );
+
+		Functions::refresh_update_lists();
+
+		$this->assertIsCallable( $callback );
+		$directory = $callback( array( 'timeout' => 3 ), 'https://api.wordpress.org/plugins/update-check/1.1/' );
+		$other     = $callback( array( 'timeout' => 3 ), 'https://example.com/' );
+
+		$this->assertSame( 30, $directory['timeout'] );
+		$this->assertSame( 3, $other['timeout'] );
+	}
+
+	/**
+	 * Refresh reports success only when both stored lists have directory arrays.
+	 *
+	 * An external object cache is the only copy while it is in use. A miss does
+	 * not fall back to a site option.
+	 */
+	public function test_refresh_update_lists_requires_stored_directory_lists(): void {
+		$this->stub_refresh_request_filters();
+		MonkeyFunctions\when( 'wp_clean_update_cache' )->justReturn( null );
+		MonkeyFunctions\when( 'wp_update_plugins' )->justReturn( null );
+		MonkeyFunctions\when( 'wp_update_themes' )->justReturn( null );
+		MonkeyFunctions\when( 'wp_version_check' )->justReturn( null );
+
+		$use_cache    = false;
+		$cache_miss   = false;
+		$option_reads = 0;
+		MonkeyFunctions\when( 'wp_using_ext_object_cache' )->alias(
+			static function () use ( &$use_cache ) {
+				return $use_cache;
+			}
+		);
+		MonkeyFunctions\when( 'wp_cache_get' )->alias(
+			static function ( $key ) use ( &$cache_miss ) {
+				if ( $cache_miss ) {
+					return false;
+				}
+
+				if ( 'update_plugins' === $key || 'update_themes' === $key ) {
+					return (object) array(
+						'checked'   => array( 'item' => '1.0' ),
+						'no_update' => array(),
+					);
+				}
+
+				return false;
+			}
+		);
+		MonkeyFunctions\when( 'get_site_option' )->alias(
+			static function ( $key ) use ( &$option_reads ) {
+				++$option_reads;
+				if ( '_site_transient_update_plugins' === $key ) {
+					return (object) array(
+						'checked'   => array( 'akismet/akismet.php' => '5.3' ),
+						'no_update' => array(),
+					);
+				}
+
+				return (object) array(
+					'last_checked' => 1,
+				);
+			}
+		);
+
+		$this->assertFalse( Functions::refresh_update_lists() );
+
+		$use_cache    = true;
+		$option_reads = 0;
+
+		$this->assertTrue( Functions::refresh_update_lists() );
+		$this->assertSame( 0, $option_reads );
+
+		$cache_miss = true;
+
+		$this->assertFalse( Functions::refresh_update_lists() );
+		$this->assertSame( 0, $option_reads );
+	}
+
+	/**
 	 * Test settings URL query args on a single site.
 	 */
 	public function test_get_settings_url_adds_tab_query_args() {
@@ -250,6 +425,47 @@ class FunctionsTest extends TestCase {
 		);
 
 		return Hide_Blocked_Updates::get_instance();
+	}
+
+	/**
+	 * Install one updater hook for the refresh test.
+	 *
+	 * @param string $hook     Update save hook.
+	 * @param object $callback Stand-in for the hooked updater.
+	 */
+	private function set_saved_update_filter( string $hook, object $callback ): void {
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Test double for an updater hooked to the transient save.
+		$GLOBALS['wp_filter'][ $hook ] = $callback;
+	}
+
+	/**
+	 * Ignore the directory timeout filter. These tests call the callback themselves.
+	 */
+	private function stub_refresh_request_filters(): void {
+		MonkeyFunctions\when( 'add_filter' )->justReturn( true );
+		MonkeyFunctions\when( 'remove_filter' )->justReturn( true );
+	}
+
+	/**
+	 * Stored lists for a refresh that does not assert their contents.
+	 *
+	 * @param bool $use_cache Whether the object cache is in use.
+	 */
+	private function stub_stored_directory_lists( bool $use_cache ): void {
+		MonkeyFunctions\when( 'wp_using_ext_object_cache' )->justReturn( $use_cache );
+		MonkeyFunctions\when( 'wp_cache_get' )->justReturn( false );
+		MonkeyFunctions\when( 'get_site_option' )->alias(
+			static function ( $key ) {
+				if ( '_site_transient_update_plugins' === $key || '_site_transient_update_themes' === $key ) {
+					return (object) array(
+						'checked'   => array( 'item' => '1.0' ),
+						'no_update' => array(),
+					);
+				}
+
+				return false;
+			}
+		);
 	}
 
 	/**

@@ -2385,7 +2385,7 @@ class Ajax {
 	}
 
 	/**
-	 * Force a fresh version check without discarding current offers first.
+	 * Delete the stored update lists and check WordPress.org with other updaters unhooked.
 	 */
 	public function refresh_updates(): void {
 		if ( ! Functions::can_access_options() ) {
@@ -2394,11 +2394,17 @@ class Ajax {
 
 		check_ajax_referer( 'updatebee-refresh-updates', 'nonce' );
 
-		Functions::clear_update_cache( true );
+		if ( ! Functions::refresh_update_lists() ) {
+			wp_send_json_error(
+				array(
+					'message' => __( 'WordPress.org did not return update data. The lists stay empty until a later successful check.', 'updatebee' ),
+				)
+			);
+		}
 
 		wp_send_json_success(
 			array(
-				'message' => __( 'Updates have been force refreshed.', 'updatebee' ),
+				'message' => __( 'Updates have been refreshed.', 'updatebee' ),
 			)
 		);
 	}
