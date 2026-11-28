@@ -16,7 +16,7 @@ if ( ! defined( 'UPDATEBEE_FILE' ) ) {
 }
 
 if ( ! defined( 'UPDATEBEE_VERSION' ) ) {
-	define( 'UPDATEBEE_VERSION', '1.3.10' );
+	define( 'UPDATEBEE_VERSION', '1.3.15' );
 }
 
 if ( ! defined( 'ARRAY_A' ) ) {

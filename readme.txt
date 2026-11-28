@@ -3,7 +3,7 @@ Contributors: ronalfy
 Tags: updates, automatic updates, plugins, themes, cron
 Requires at least: 7.0
 Tested up to: 7.2
-Stable tag: 1.3.10
+Stable tag: 1.3.15
 Requires PHP: 8.2
 License: GPL v3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
@@ -142,3 +142,6 @@ Ronald also helped contribute and test automatic upgrades in WordPress 5.5, whic
 
 If you need a plugin lighter than EUM or UpdateBee, <a href="https://wordpress.org/plugins/companion-auto-update/">Companion Auto Update</a> is a solid alternative.
 
+== Changelog ==
+
+Please view the Changelog at: https://updatebee.com/changelog/
