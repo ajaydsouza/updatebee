@@ -187,7 +187,7 @@ class Hide_Blocked_Updates {
 		}
 
 		foreach ( $removed as $path => $offer ) {
-			if ( ( ! is_string( $path ) && ! is_int( $path ) ) || isset( $updates->response[ $path ] ) ) {
+			if ( isset( $updates->response[ $path ] ) ) {
 				continue;
 			}
 
@@ -217,10 +217,6 @@ class Hide_Blocked_Updates {
 			}
 
 			foreach ( $updates->response as $path => $offer ) {
-				if ( ! is_string( $path ) && ! is_int( $path ) ) {
-					continue;
-				}
-
 				$removed[ $path ] = $offer;
 			}
 
