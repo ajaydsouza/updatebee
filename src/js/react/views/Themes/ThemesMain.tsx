@@ -1557,6 +1557,9 @@ const ThemesList = ( props: {
 										updatesFullyBlocked={
 											'blocked' === autoUpdatesStatus
 										}
+										versionControlled={
+											theme.VersionControlled
+										}
 										disabled={ isBusy }
 										onUpdated={ ( version ) => {
 											onThemeUpdated(

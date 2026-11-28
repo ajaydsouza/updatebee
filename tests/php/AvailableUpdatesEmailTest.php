@@ -18,6 +18,7 @@ use UpdateBee\Emails\Emails;
 use UpdateBee\Options;
 use UpdateBee\Slack\Slack_Available_Updates;
 use UpdateBee\Updates\Hide_Blocked_Updates;
+use UpdateBee\Updates\Version_Controlled;
 
 /**
  * Available updates email test case.
@@ -25,9 +26,21 @@ use UpdateBee\Updates\Hide_Blocked_Updates;
 class AvailableUpdatesEmailTest extends TestCase {
 
 	/**
+	 * Directories and files created by a test.
+	 *
+	 * @var array<int, string>
+	 */
+	private $created = array();
+
+	/**
 	 * Reset options between tests.
 	 */
 	protected function tearDown(): void {
+		foreach ( array_reverse( $this->created ) as $path ) {
+			$this->remove_fixture( $path );
+		}
+		$this->created = array();
+		Version_Controlled::flush_cache();
 		Options::flush_cache();
 		$this->reset_hide_blocked_singleton();
 		$_POST = array();
@@ -429,7 +442,7 @@ class AvailableUpdatesEmailTest extends TestCase {
 	 */
 	public function test_deliver_report_does_not_claim_discord_when_the_webhook_fails(): void {
 		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
-			define( 'WP_PLUGIN_DIR', dirname( UPDATEBEE_FILE, 2 ) );
+			define( 'WP_PLUGIN_DIR', ABSPATH . 'wp-content/plugins' );
 		}
 
 		MonkeyFunctions\when( 'get_site_option' )->alias(
@@ -797,6 +810,98 @@ class AvailableUpdatesEmailTest extends TestCase {
 	}
 
 	/**
+	 * A Git checkout is rejected before the upgrader runs.
+	 */
+	public function test_update_plugin_refuses_version_controlled_file_before_upgrader(): void {
+		$this->ensure_content_dirs();
+		$directory = rtrim( WP_PLUGIN_DIR, '/\\' ) . '/ub-ajax-git';
+		$this->make_fixture( $directory );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable checkout marker.
+		mkdir( $directory . '/.git' );
+		Version_Controlled::flush_cache();
+
+		$this->stub_options( array() );
+		MonkeyFunctions\when( 'is_plugin_active_for_network' )->justReturn( false );
+		MonkeyFunctions\when( 'is_multisite' )->justReturn( false );
+		MonkeyFunctions\when( 'is_network_admin' )->justReturn( false );
+		MonkeyFunctions\when( 'current_user_can' )->alias(
+			static function ( $capability ) {
+				return in_array( $capability, array( 'manage_options', 'update_plugins' ), true );
+			}
+		);
+		MonkeyFunctions\when( 'check_ajax_referer' )->justReturn( true );
+		MonkeyFunctions\when( 'sanitize_text_field' )->returnArg( 1 );
+		MonkeyFunctions\when( 'sanitize_title' )->returnArg( 1 );
+		MonkeyFunctions\when( 'get_plugins' )->justReturn(
+			array(
+				'ub-ajax-git/ub-ajax-git.php' => array(
+					'Name' => 'Git Plugin',
+				),
+			)
+		);
+		MonkeyFunctions\when( 'apply_filters' )->returnArg( 2 );
+		$this->stub_json_error();
+		MonkeyFunctions\expect( 'wp_update_plugins' )->never();
+
+		$_POST = array(
+			'file'  => 'ub-ajax-git/ub-ajax-git.php',
+			'nonce' => 'test',
+		);
+
+		$ajax = new Ajax();
+
+		$this->expectException( \RuntimeException::class );
+		$this->expectExceptionMessage( 'This plugin is version controlled.' );
+
+		$ajax->update_plugin();
+	}
+
+	/**
+	 * A Git theme checkout is rejected before the upgrader runs.
+	 */
+	public function test_update_theme_refuses_version_controlled_stylesheet_before_upgrader(): void {
+		$this->ensure_content_dirs();
+		$directory = rtrim( WP_CONTENT_DIR, '/\\' ) . '/themes/ub-ajax-theme';
+		$this->make_fixture( $directory );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable checkout marker.
+		mkdir( $directory . '/.git' );
+		Version_Controlled::flush_cache();
+
+		$this->stub_options( array() );
+		MonkeyFunctions\when( 'is_plugin_active_for_network' )->justReturn( false );
+		MonkeyFunctions\when( 'is_multisite' )->justReturn( false );
+		MonkeyFunctions\when( 'is_network_admin' )->justReturn( false );
+		MonkeyFunctions\when( 'current_user_can' )->alias(
+			static function ( $capability ) {
+				return in_array( $capability, array( 'manage_options', 'update_themes' ), true );
+			}
+		);
+		MonkeyFunctions\when( 'check_ajax_referer' )->justReturn( true );
+		MonkeyFunctions\when( 'sanitize_text_field' )->returnArg( 1 );
+		MonkeyFunctions\when( 'sanitize_title' )->returnArg( 1 );
+		MonkeyFunctions\when( 'wp_get_themes' )->justReturn(
+			array(
+				'ub-ajax-theme' => new \stdClass(),
+			)
+		);
+		MonkeyFunctions\when( 'apply_filters' )->returnArg( 2 );
+		$this->stub_json_error();
+		MonkeyFunctions\expect( 'wp_update_themes' )->never();
+
+		$_POST = array(
+			'stylesheet' => 'ub-ajax-theme',
+			'nonce'      => 'test',
+		);
+
+		$ajax = new Ajax();
+
+		$this->expectException( \RuntimeException::class );
+		$this->expectExceptionMessage( 'This theme is version controlled.' );
+
+		$ajax->update_theme();
+	}
+
+	/**
 	 * Stub the helpers used while reading one plugin offer.
 	 *
 	 * @param string $installed_version Installed plugin version.
@@ -904,5 +1009,82 @@ class AvailableUpdatesEmailTest extends TestCase {
 		$suspended = $reflection->getProperty( 'suspended' );
 		$suspended->setAccessible( true );
 		$suspended->setValue( null, false );
+	}
+
+	/**
+	 * Point plugin and theme fixtures at the temporary WordPress root.
+	 */
+	private function ensure_content_dirs(): void {
+		if ( ! defined( 'WP_CONTENT_DIR' ) ) {
+			define( 'WP_CONTENT_DIR', ABSPATH . 'wp-content' );
+		}
+
+		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
+			define( 'WP_PLUGIN_DIR', ABSPATH . 'wp-content/plugins' );
+		}
+	}
+
+	/**
+	 * Create a directory and remember it for cleanup.
+	 *
+	 * @param string $directory Absolute path.
+	 */
+	private function make_fixture( string $directory ): void {
+		if ( is_dir( $directory ) ) {
+			$this->created[] = $directory;
+			return;
+		}
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable fixture directory.
+		mkdir( $directory, 0777, true );
+		$this->created[] = $directory;
+	}
+
+	/**
+	 * Delete a file or directory tree.
+	 *
+	 * @param string $path Absolute path.
+	 */
+	private function remove_fixture( string $path ): void {
+		if ( is_link( $path ) || is_file( $path ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Disposable fixture cleanup.
+			unlink( $path );
+			return;
+		}
+
+		if ( ! is_dir( $path ) ) {
+			return;
+		}
+
+		$items = scandir( $path );
+		if ( is_array( $items ) ) {
+			foreach ( $items as $item ) {
+				if ( '.' === $item || '..' === $item ) {
+					continue;
+				}
+
+				$this->remove_fixture( $path . '/' . $item );
+			}
+		}
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Disposable fixture cleanup.
+		rmdir( $path );
+	}
+
+	/**
+	 * Turn a JSON error response into an exception the test can catch.
+	 */
+	private function stub_json_error(): void {
+		MonkeyFunctions\when( 'wp_send_json_error' )->alias(
+			static function ( $data = null ) {
+				$message = '';
+				if ( is_array( $data ) && isset( $data['message'] ) ) {
+					$message = (string) $data['message'];
+				}
+
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Test double, not rendered output.
+				throw new \RuntimeException( $message );
+			}
+		);
 	}
 }

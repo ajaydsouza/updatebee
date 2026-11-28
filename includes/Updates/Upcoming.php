@@ -58,14 +58,15 @@ class Upcoming {
 	/**
 	 * Whether a manual update can be started for this row.
 	 *
-	 * @param bool $has_package    Offer includes an installable package.
-	 * @param bool $blocked        This item is blocked.
-	 * @param bool $fully_blocked  Updates of this type are disabled.
-	 * @param bool $user_can       Current user can install this update.
+	 * @param bool $has_package         Offer includes an installable package.
+	 * @param bool $blocked             This item is blocked.
+	 * @param bool $fully_blocked       Updates of this type are disabled.
+	 * @param bool $user_can            Current user can install this update.
+	 * @param bool $version_controlled  Composer or a checkout owns this item.
 	 * @return bool True when Update now should be offered.
 	 */
-	public static function allows_manual_update( bool $has_package, bool $blocked, bool $fully_blocked, bool $user_can ): bool {
-		return $has_package && ! $blocked && ! $fully_blocked && $user_can;
+	public static function allows_manual_update( bool $has_package, bool $blocked, bool $fully_blocked, bool $user_can, bool $version_controlled ): bool {
+		return $has_package && ! $blocked && ! $fully_blocked && $user_can && ! $version_controlled;
 	}
 
 	/**
@@ -215,7 +216,7 @@ class Upcoming {
 			'FullyBlocked'   => $fully,
 			'Blocked'        => $blocked,
 			'Skipped'        => $skipped,
-			'CanUpdate'      => self::allows_manual_update( $has_package, $blocked, $fully, $user_can ),
+			'CanUpdate'      => self::allows_manual_update( $has_package, $blocked, $fully, $user_can, self::is_version_controlled( $type, $id ) ),
 			'SkipNonce'      => wp_create_nonce( $skip_action ),
 			'BlockNonce'     => wp_create_nonce( $block_action ),
 			'UpdateNonce'    => isset( $offer['nonce'] ) ? (string) $offer['nonce'] : '',

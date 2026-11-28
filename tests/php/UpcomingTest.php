@@ -12,6 +12,7 @@ use ReflectionClass;
 use UpdateBee\Options;
 use UpdateBee\Updates\Delay_Updates;
 use UpdateBee\Updates\Upcoming;
+use UpdateBee\Updates\Version_Controlled;
 
 /**
  * Upcoming list filtering.
@@ -19,9 +20,22 @@ use UpdateBee\Updates\Upcoming;
 class UpcomingTest extends TestCase {
 
 	/**
-	 * Clear option and delay state after each test.
+	 * Directories and files created by a test.
+	 *
+	 * @var array<int, string>
+	 */
+	private $created = array();
+
+	/**
+	 * Clear option, delay, and fixture state after each test.
 	 */
 	protected function tearDown(): void {
+		foreach ( array_reverse( $this->created ) as $path ) {
+			$this->remove_path( $path );
+		}
+		$this->created = array();
+		unset( $GLOBALS['updatebee_test_installed_files'] );
+		Version_Controlled::flush_cache();
 		Options::flush_cache();
 		$this->reset_delay_singleton();
 		parent::tearDown();
@@ -288,6 +302,86 @@ class UpcomingTest extends TestCase {
 	}
 
 	/**
+	 * A plugin directory with a .git marker cannot be updated now.
+	 */
+	public function test_git_checkout_hides_update_now(): void {
+		$this->ensure_plugin_dir();
+		$git = $this->plugin_directory( 'ub-upcoming-git' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable checkout marker.
+		mkdir( $git . '/.git' );
+		$this->plugin_directory( 'ub-upcoming-plain' );
+		Version_Controlled::flush_cache();
+
+		$this->stub_list_helpers(
+			array(),
+			array(
+				'ub-upcoming-git/ub-upcoming-git.php'     => (object) array(
+					'new_version' => '2.0.0',
+					'package'     => 'https://downloads.example.com/git.zip',
+				),
+				'ub-upcoming-plain/ub-upcoming-plain.php' => (object) array(
+					'new_version' => '2.0.0',
+					'package'     => 'https://downloads.example.com/plain.zip',
+				),
+			),
+			array(),
+			array(
+				'ub-upcoming-git/ub-upcoming-git.php'     => array(
+					'Name'    => 'Git Plugin',
+					'Version' => '1.0.0',
+				),
+				'ub-upcoming-plain/ub-upcoming-plain.php' => array(
+					'Name'    => 'Plain Plugin',
+					'Version' => '1.0.0',
+				),
+			)
+		);
+
+		$list  = Upcoming::get_list();
+		$git   = $this->row_by_id( $list, 'ub-upcoming-git/ub-upcoming-git.php' );
+		$plain = $this->row_by_id( $list, 'ub-upcoming-plain/ub-upcoming-plain.php' );
+
+		$this->assertSame( 'Version controlled', $git['Schedule'] );
+		$this->assertTrue( $git['HasPackage'] );
+		$this->assertFalse( $git['CanUpdate'] );
+		$this->assertTrue( $plain['HasPackage'] );
+		$this->assertTrue( $plain['CanUpdate'] );
+	}
+
+	/**
+	 * A Composer install path cannot be updated now.
+	 */
+	public function test_composer_install_path_hides_update_now(): void {
+		$this->ensure_plugin_dir();
+		$directory = $this->plugin_directory( 'ub-upcoming-composer' );
+		$this->point_manifest_at( array( $directory ) );
+		Version_Controlled::flush_cache();
+
+		$this->stub_list_helpers(
+			array(),
+			array(
+				'ub-upcoming-composer/ub-upcoming-composer.php' => (object) array(
+					'new_version' => '2.0.0',
+					'package'     => 'https://downloads.example.com/composer.zip',
+				),
+			),
+			array(),
+			array(
+				'ub-upcoming-composer/ub-upcoming-composer.php' => array(
+					'Name'    => 'Composer Plugin',
+					'Version' => '1.0.0',
+				),
+			)
+		);
+
+		$row = $this->row_by_id( Upcoming::get_list(), 'ub-upcoming-composer/ub-upcoming-composer.php' );
+
+		$this->assertSame( 'Version controlled', $row['Schedule'] );
+		$this->assertTrue( $row['HasPackage'] );
+		$this->assertFalse( $row['CanUpdate'] );
+	}
+
+	/**
 	 * Stub the WordPress calls used while building upcoming rows.
 	 *
 	 * @param array<string, mixed>                      $options         Stored updatebee_options values.
@@ -314,7 +408,15 @@ class UpcomingTest extends TestCase {
 		MonkeyFunctions\when( 'current_user_can' )->justReturn( true );
 		MonkeyFunctions\when( 'wp_get_scheduled_event' )->justReturn( false );
 		MonkeyFunctions\when( 'wp_get_themes' )->justReturn( array() );
-		MonkeyFunctions\when( 'apply_filters' )->returnArg( 2 );
+		MonkeyFunctions\when( 'apply_filters' )->alias(
+			static function ( $hook, $value ) {
+				if ( 'updatebee_composer_installed_files' === $hook && isset( $GLOBALS['updatebee_test_installed_files'] ) && is_array( $GLOBALS['updatebee_test_installed_files'] ) ) {
+					return $GLOBALS['updatebee_test_installed_files'];
+				}
+
+				return $value;
+			}
+		);
 		MonkeyFunctions\when( 'wp_parse_args' )->alias(
 			static function ( $args, $defaults ) {
 				if ( ! is_array( $args ) ) {
@@ -478,6 +580,112 @@ class UpcomingTest extends TestCase {
 		$this->fail( 'Upcoming row was not found.' );
 
 		return array();
+	}
+
+	/**
+	 * Make sure the plugin directory constant points at the fixture root.
+	 */
+	private function ensure_plugin_dir(): void {
+		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
+			define( 'WP_PLUGIN_DIR', ABSPATH . 'wp-content/plugins' );
+		}
+	}
+
+	/**
+	 * Create a plugin directory under WP_PLUGIN_DIR.
+	 *
+	 * @param string $slug Plugin directory name.
+	 * @return string Absolute directory.
+	 */
+	private function plugin_directory( string $slug ): string {
+		$directory = rtrim( WP_PLUGIN_DIR, '/\\' ) . '/' . $slug;
+		$this->make_directory( $directory );
+
+		return $directory;
+	}
+
+	/**
+	 * Point the Composer manifest filter at these directories.
+	 *
+	 * @param array<int, string> $directories Absolute install paths.
+	 */
+	private function point_manifest_at( array $directories ): void {
+		$base = sys_get_temp_dir() . '/updatebee-upcoming-' . uniqid( '', true ) . '/vendor/composer';
+		$this->make_directory( $base );
+
+		$packages = array();
+		foreach ( $directories as $directory ) {
+			$real = realpath( $directory );
+			if ( ! is_string( $real ) ) {
+				continue;
+			}
+
+			$packages[] = array(
+				'name'         => 'acme/' . basename( $real ),
+				'install-path' => $real,
+			);
+		}
+
+		$file = $base . '/installed.json';
+		// phpcs:disable WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents,WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Disposable Composer manifest.
+		file_put_contents(
+			$file,
+			(string) json_encode(
+				array(
+					'packages' => $packages,
+				)
+			)
+		);
+		// phpcs:enable WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents,WordPress.WP.AlternativeFunctions.json_encode_json_encode
+		$this->created[]                           = dirname( $base, 2 );
+		$GLOBALS['updatebee_test_installed_files'] = array( $file );
+		Version_Controlled::flush_cache();
+	}
+
+	/**
+	 * Create a directory and remember it for cleanup.
+	 *
+	 * @param string $directory Absolute path.
+	 */
+	private function make_directory( string $directory ): void {
+		if ( is_dir( $directory ) ) {
+			return;
+		}
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable fixture directory.
+		mkdir( $directory, 0777, true );
+		$this->created[] = $directory;
+	}
+
+	/**
+	 * Delete a file or directory tree.
+	 *
+	 * @param string $path Absolute path.
+	 */
+	private function remove_path( string $path ): void {
+		if ( is_link( $path ) || is_file( $path ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Disposable fixture cleanup.
+			unlink( $path );
+			return;
+		}
+
+		if ( ! is_dir( $path ) ) {
+			return;
+		}
+
+		$items = scandir( $path );
+		if ( is_array( $items ) ) {
+			foreach ( $items as $item ) {
+				if ( '.' === $item || '..' === $item ) {
+					continue;
+				}
+
+				$this->remove_path( $path . '/' . $item );
+			}
+		}
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Disposable fixture cleanup.
+		rmdir( $path );
 	}
 
 	/**
