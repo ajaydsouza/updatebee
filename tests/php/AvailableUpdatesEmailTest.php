@@ -814,7 +814,9 @@ class AvailableUpdatesEmailTest extends TestCase {
 	 */
 	public function test_update_plugin_refuses_version_controlled_file_before_upgrader(): void {
 		$this->ensure_content_dirs();
-		$directory = rtrim( WP_PLUGIN_DIR, '/\\' ) . '/ub-ajax-git';
+		$slug      = $this->fixture_slug( 'ub-ajax-git' );
+		$directory = rtrim( WP_PLUGIN_DIR, '/\\' ) . '/' . $slug;
+		$file      = $slug . '/' . $slug . '.php';
 		$this->make_fixture( $directory );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable checkout marker.
 		mkdir( $directory . '/.git' );
@@ -834,7 +836,7 @@ class AvailableUpdatesEmailTest extends TestCase {
 		MonkeyFunctions\when( 'sanitize_title' )->returnArg( 1 );
 		MonkeyFunctions\when( 'get_plugins' )->justReturn(
 			array(
-				'ub-ajax-git/ub-ajax-git.php' => array(
+				$file => array(
 					'Name' => 'Git Plugin',
 				),
 			)
@@ -844,7 +846,7 @@ class AvailableUpdatesEmailTest extends TestCase {
 		MonkeyFunctions\expect( 'wp_update_plugins' )->never();
 
 		$_POST = array(
-			'file'  => 'ub-ajax-git/ub-ajax-git.php',
+			'file'  => $file,
 			'nonce' => 'test',
 		);
 
@@ -861,7 +863,8 @@ class AvailableUpdatesEmailTest extends TestCase {
 	 */
 	public function test_update_theme_refuses_version_controlled_stylesheet_before_upgrader(): void {
 		$this->ensure_content_dirs();
-		$directory = rtrim( WP_CONTENT_DIR, '/\\' ) . '/themes/ub-ajax-theme';
+		$stylesheet = $this->fixture_slug( 'ub-ajax-theme' );
+		$directory  = rtrim( WP_CONTENT_DIR, '/\\' ) . '/themes/' . $stylesheet;
 		$this->make_fixture( $directory );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable checkout marker.
 		mkdir( $directory . '/.git' );
@@ -881,7 +884,7 @@ class AvailableUpdatesEmailTest extends TestCase {
 		MonkeyFunctions\when( 'sanitize_title' )->returnArg( 1 );
 		MonkeyFunctions\when( 'wp_get_themes' )->justReturn(
 			array(
-				'ub-ajax-theme' => new \stdClass(),
+				$stylesheet => new \stdClass(),
 			)
 		);
 		MonkeyFunctions\when( 'apply_filters' )->returnArg( 2 );
@@ -889,7 +892,7 @@ class AvailableUpdatesEmailTest extends TestCase {
 		MonkeyFunctions\expect( 'wp_update_themes' )->never();
 
 		$_POST = array(
-			'stylesheet' => 'ub-ajax-theme',
+			'stylesheet' => $stylesheet,
 			'nonce'      => 'test',
 		);
 
@@ -1027,17 +1030,31 @@ class AvailableUpdatesEmailTest extends TestCase {
 	/**
 	 * Create a directory and remember it for cleanup.
 	 *
+	 * A path that already exists is rejected and is not registered for deletion.
+	 *
 	 * @param string $directory Absolute path.
 	 */
 	private function make_fixture( string $directory ): void {
-		if ( is_dir( $directory ) ) {
-			$this->created[] = $directory;
-			return;
+		if ( is_dir( $directory ) || is_file( $directory ) || is_link( $directory ) ) {
+			$this->fail( 'Refusing to clean up a fixture path that already exists.' );
 		}
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable fixture directory.
-		mkdir( $directory, 0777, true );
+		if ( ! mkdir( $directory, 0777, true ) ) {
+			$this->fail( 'Fixture directory could not be created.' );
+		}
+
 		$this->created[] = $directory;
+	}
+
+	/**
+	 * Unique fixture slug that cannot collide with a directory the test does not own.
+	 *
+	 * @param string $prefix Slug prefix.
+	 * @return string Slug.
+	 */
+	private function fixture_slug( string $prefix ): string {
+		return $prefix . '-' . str_replace( '.', '', uniqid( '', true ) );
 	}
 
 	/**
