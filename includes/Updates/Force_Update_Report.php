@@ -23,6 +23,15 @@ class Force_Update_Report {
 	}
 
 	/**
+	 * Message shown when WordPress already holds the updater lock.
+	 *
+	 * @return string Notice text.
+	 */
+	public static function running_message(): string {
+		return __( 'Update already running.', 'updatebee' );
+	}
+
+	/**
 	 * Summarize the updates WordPress attempted.
 	 *
 	 * @param array<string, list<object>> $results WordPress automatic update results.

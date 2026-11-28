@@ -32,7 +32,7 @@ type ImporterKey = 'eum' | 'cau';
 
 type ToolsMessagePayload = {
 	message: string;
-	status?: 'completed' | 'no_updates' | 'blocked';
+	status?: 'completed' | 'no_updates' | 'blocked' | 'running';
 };
 
 const getMigrateDescriptions = (): Record< ImporterKey, string > => ( {
@@ -163,7 +163,7 @@ const ToolsMain = () => {
 						__( 'Action completed.', 'updatebee' );
 					const status = response.data.data?.status;
 					let type: SnackbarType = 'success';
-					if ( 'blocked' === status ) {
+					if ( 'blocked' === status || 'running' === status ) {
 						type = 'warning';
 					} else if ( 'no_updates' === status ) {
 						type = 'info';

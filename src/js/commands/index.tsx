@@ -36,7 +36,7 @@ const COMMAND_KEYWORDS = [ 'updatebee', 'plugins', 'themes', 'core' ];
 
 type MessagePayload = {
 	message?: string;
-	status?: 'completed' | 'no_updates' | 'blocked';
+	status?: 'completed' | 'no_updates' | 'blocked' | 'running';
 };
 
 type NoticeState = {
@@ -66,7 +66,7 @@ const INITIAL_NOTICE: NoticeState = {
 const getForceUpdatesNoticeType = (
 	status?: MessagePayload[ 'status' ]
 ): NoticeState[ 'type' ] => {
-	if ( 'blocked' === status ) {
+	if ( 'blocked' === status || 'running' === status ) {
 		return 'warning';
 	}
 

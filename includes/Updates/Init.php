@@ -169,34 +169,25 @@ class Init {
 	 *
 	 * Shared by the tools screen and the updatebee/run-auto-updates ability.
 	 * This can change the site by updating core, plugins, themes, and translations.
+	 * A held WordPress updater lock does not start another run.
 	 *
 	 * @param bool $skip_delay Whether to ignore the plugin and theme update delay.
-	 * @return array<string, list<object>> Results of updates attempted by WordPress.
+	 * @return array{status: string, results: array<string, list<object>>} Run status and WordPress update results.
 	 */
 	public static function run_auto_updates( bool $skip_delay = false ): array {
+		if ( self::auto_updater_lock_is_held() ) {
+			return array(
+				'status'  => 'running',
+				'results' => array(),
+			);
+		}
+
 		if ( $skip_delay ) {
 			Delay_Updates::skip_for_request();
 		}
 
 		if ( ! defined( 'UPDATEBEE_DOING_FORCE_UPDATES' ) ) {
 			define( 'UPDATEBEE_DOING_FORCE_UPDATES', true );
-		}
-
-		// Disable auto-backups from occurring with UpdraftPlus Premium during force updates.
-		add_filter( 'updraftplus_boot_backup', '__return_false', 10, 1 );
-
-		$updater_lock = get_option( 'auto_updater.lock' );
-		/**
-		 * Whether to delete the auto update lock file.
-		 *
-		 * @since 1.0.0
-		 *
-		 * @param bool   $disable_lock Ignore deleting the lock file (default true).
-		 * @param string $updater_lock The lock file expiration if exists.
-		 */
-		$disable_lock = apply_filters( 'updatebee_force_updates_disable_lock', true, $updater_lock );
-		if ( true === $disable_lock ) {
-			delete_option( 'auto_updater.lock' );
 		}
 
 		$results = array();
@@ -213,7 +204,27 @@ class Init {
 			remove_action( 'automatic_updates_complete', $capture );
 		}
 
-		return $results;
+		return array(
+			'status'  => 'completed',
+			'results' => $results,
+		);
+	}
+
+	/**
+	 * Whether WordPress still holds a valid automatic updater lock.
+	 *
+	 * Matches WP_Upgrader::create_lock(): auto_updater.lock stores a Unix timestamp
+	 * and stays valid for one hour. An expired lock is left for WordPress to reclaim.
+	 *
+	 * @return bool True when another update run is still in progress.
+	 */
+	private static function auto_updater_lock_is_held(): bool {
+		$lock = get_option( 'auto_updater.lock' );
+		if ( ! $lock ) {
+			return false;
+		}
+
+		return $lock > ( time() - HOUR_IN_SECONDS );
 	}
 
 	/**

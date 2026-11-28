@@ -2335,22 +2335,32 @@ class Ajax {
 				);
 			}
 
-			$results = Updates_Init::run_auto_updates( $skip_delay );
+			$outcome = Updates_Init::run_auto_updates( $skip_delay );
+			if ( 'running' === $outcome['status'] ) {
+				return $outcome;
+			}
+
 			return array(
-				'status'  => empty( $results ) ? 'no_updates' : 'completed',
-				'results' => $results,
+				'status'  => empty( $outcome['results'] ) ? 'no_updates' : 'completed',
+				'results' => $outcome['results'],
 			);
 		};
 		$outcome = $ignore_automatic_updater_disabled
 			? Automatic_Updater_Override::with_one_run_override( $run )
 			: $run();
 
+		if ( 'blocked' === $outcome['status'] ) {
+			$message = Force_Update_Report::blocked_message();
+		} elseif ( 'running' === $outcome['status'] ) {
+			$message = Force_Update_Report::running_message();
+		} else {
+			$message = Force_Update_Report::message( $outcome['results'] );
+		}
+
 		wp_send_json_success(
 			array(
 				'status'  => $outcome['status'],
-				'message' => 'blocked' === $outcome['status']
-					? Force_Update_Report::blocked_message()
-					: Force_Update_Report::message( $outcome['results'] ),
+				'message' => $message,
 			)
 		);
 	}

@@ -9,6 +9,7 @@ namespace UpdateBee\Tests;
 
 use Brain\Monkey\Functions as MonkeyFunctions;
 use ReflectionClass;
+use UpdateBee\Abilities\Actions;
 use UpdateBee\Functions;
 use UpdateBee\Options;
 use UpdateBee\Updates\Core;
@@ -780,6 +781,104 @@ class UpdatesRuntimeTest extends TestCase {
 			$this->assertGreaterThanOrEqual( $before, $event['timestamp'] );
 			$this->assertLessThanOrEqual( time(), $event['timestamp'] );
 		}
+	}
+
+	/**
+	 * A fresh updater lock refuses the run and leaves the backup hook in place.
+	 */
+	public function test_run_auto_updates_returns_running_when_lock_is_held(): void {
+		MonkeyFunctions\when( 'get_option' )->alias(
+			static function ( $option ) {
+				return 'auto_updater.lock' === $option ? time() : false;
+			}
+		);
+		MonkeyFunctions\expect( 'delete_option' )->never();
+		MonkeyFunctions\expect( 'wp_maybe_auto_update' )->never();
+		MonkeyFunctions\expect( 'add_filter' )->never();
+
+		$this->assertSame(
+			array(
+				'status'  => 'running',
+				'results' => array(),
+			),
+			Init::run_auto_updates()
+		);
+	}
+
+	/**
+	 * No updater lock starts one run and does not block the UpdraftPlus backup hook.
+	 */
+	public function test_run_auto_updates_runs_once_when_lock_is_missing(): void {
+		$filters = array();
+		$this->stub_force_update_hooks( $filters );
+		MonkeyFunctions\when( 'get_option' )->justReturn( false );
+		MonkeyFunctions\expect( 'delete_option' )->never();
+		MonkeyFunctions\expect( 'wp_maybe_auto_update' )->once();
+
+		$outcome = Init::run_auto_updates();
+
+		$this->assertSame( 'completed', $outcome['status'] );
+		$this->assertSame( array(), $outcome['results'] );
+		$this->assertNotContains( 'updraftplus_boot_backup', $filters );
+	}
+
+	/**
+	 * An expired updater lock is left in place and the run starts once.
+	 */
+	public function test_run_auto_updates_runs_once_when_lock_is_expired(): void {
+		$filters = array();
+		$this->stub_force_update_hooks( $filters );
+		MonkeyFunctions\when( 'get_option' )->alias(
+			static function ( $option ) {
+				return 'auto_updater.lock' === $option ? time() - HOUR_IN_SECONDS - 1 : false;
+			}
+		);
+		MonkeyFunctions\expect( 'delete_option' )->never();
+		MonkeyFunctions\expect( 'wp_maybe_auto_update' )->once();
+
+		$outcome = Init::run_auto_updates();
+
+		$this->assertSame( 'completed', $outcome['status'] );
+		$this->assertSame( array(), $outcome['results'] );
+		$this->assertNotContains( 'updraftplus_boot_backup', $filters );
+	}
+
+	/**
+	 * The ability reports a held lock instead of starting another run.
+	 */
+	public function test_ability_reports_update_already_running_when_lock_is_held(): void {
+		MonkeyFunctions\when( 'get_option' )->alias(
+			static function ( $option ) {
+				return 'auto_updater.lock' === $option ? time() : false;
+			}
+		);
+		MonkeyFunctions\expect( 'delete_option' )->never();
+		MonkeyFunctions\expect( 'wp_maybe_auto_update' )->never();
+		MonkeyFunctions\expect( 'add_filter' )->never();
+
+		$this->assertSame(
+			array(
+				'message' => 'Update already running.',
+			),
+			Actions::run_auto_updates()
+		);
+	}
+
+	/**
+	 * Stub the hooks a force run registers around wp_maybe_auto_update().
+	 *
+	 * @param array<int, string> $filters Filter hooks added during the run.
+	 */
+	private function stub_force_update_hooks( array &$filters ): void {
+		MonkeyFunctions\when( 'add_filter' )->alias(
+			static function ( $hook ) use ( &$filters ) {
+				$filters[] = $hook;
+				return true;
+			}
+		);
+		MonkeyFunctions\when( 'add_action' )->justReturn( true );
+		MonkeyFunctions\when( 'remove_filter' )->justReturn( true );
+		MonkeyFunctions\when( 'remove_action' )->justReturn( true );
 	}
 
 	/**
