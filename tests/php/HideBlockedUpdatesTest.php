@@ -103,6 +103,35 @@ class HideBlockedUpdatesTest extends TestCase {
 	}
 
 	/**
+	 * A fully blocked theme list restores a numeric directory key without replacing a newer offer.
+	 */
+	public function test_fully_blocked_themes_restore_numeric_directory_key(): void {
+		$this->set_options(
+			array(
+				'theme_updates_disabled' => 'on',
+			)
+		);
+
+		$updates           = new \stdClass();
+		$updates->response = array(
+			'2024'             => (object) array( 'id' => 'w.org/themes/2024' ),
+			'twentytwentyfive' => (object) array( 'id' => 'w.org/themes/twentytwentyfive' ),
+		);
+
+		$hide     = $this->hide();
+		$filtered = $hide->filter_themes( $updates );
+
+		$this->assertSame( array(), $filtered->response );
+
+		$replacement              = (object) array( 'id' => 'replacement' );
+		$filtered->response[2024] = $replacement;
+		$saved                    = $hide->restore_removed_offers( $filtered );
+
+		$this->assertSame( $replacement, $saved->response[2024] );
+		$this->assertSame( 'w.org/themes/twentytwentyfive', $saved->response['twentytwentyfive']->id );
+	}
+
+	/**
 	 * A blocked locale is removed and other locales stay.
 	 */
 	public function test_blocked_locale_is_removed_from_translations(): void {

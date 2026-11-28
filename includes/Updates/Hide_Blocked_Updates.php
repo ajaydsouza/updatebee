@@ -146,10 +146,10 @@ class Hide_Blocked_Updates {
 	/**
 	 * Return the original transient, or the filtered copy with removed offers remembered.
 	 *
-	 * @param object               $updates Original transient.
-	 * @param object               $copy    Filtered clone.
-	 * @param bool                 $changed Whether the clone differs from the original.
-	 * @param array<string, mixed> $removed Offers removed from the response.
+	 * @param object                  $updates Original transient.
+	 * @param object                  $copy    Filtered clone.
+	 * @param bool                    $changed Whether the clone differs from the original.
+	 * @param array<array-key, mixed> $removed Offers removed from the response.
 	 * @return object Transient WordPress should read.
 	 */
 	private function filtered_copy( object $updates, object $copy, bool $changed, array $removed ): object {
@@ -187,7 +187,7 @@ class Hide_Blocked_Updates {
 		}
 
 		foreach ( $removed as $path => $offer ) {
-			if ( ! is_string( $path ) || isset( $updates->response[ $path ] ) ) {
+			if ( ( ! is_string( $path ) && ! is_int( $path ) ) || isset( $updates->response[ $path ] ) ) {
 				continue;
 			}
 
@@ -200,9 +200,9 @@ class Hide_Blocked_Updates {
 	/**
 	 * Drop plugin or theme offers that UpdateBee has blocked.
 	 *
-	 * @param object               $updates Update transient. Cloned by the caller.
-	 * @param string               $type    plugin or theme.
-	 * @param array<string, mixed> $removed Offers removed from the response, keyed by plugin file or stylesheet.
+	 * @param object                  $updates Update transient. Cloned by the caller.
+	 * @param string                  $type    plugin or theme.
+	 * @param array<array-key, mixed> $removed Offers removed from the response, keyed by plugin file or stylesheet.
 	 * @return bool True when the response list changed.
 	 */
 	private function remove_blocked_responses( object $updates, string $type, array &$removed ): bool {
@@ -216,7 +216,14 @@ class Hide_Blocked_Updates {
 				return false;
 			}
 
-			$removed           = $updates->response;
+			foreach ( $updates->response as $path => $offer ) {
+				if ( ! is_string( $path ) && ! is_int( $path ) ) {
+					continue;
+				}
+
+				$removed[ $path ] = $offer;
+			}
+
 			$updates->response = array();
 			return true;
 		}
