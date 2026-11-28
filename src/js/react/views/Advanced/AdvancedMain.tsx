@@ -14,6 +14,7 @@ import AdvancedFooter, {
 import AdvancedDeactivate from './AdvancedDeactivate';
 import AdvancedReset, { type ResetItem } from './AdvancedReset';
 import BrandingDrawer from './BrandingDrawer';
+import HideFeaturesDrawer from './HideFeaturesDrawer';
 import UpgradeNoticeKeywordsDrawer from './UpgradeNoticeKeywordsDrawer';
 
 type AdvancedMessagePayload = {
@@ -27,17 +28,7 @@ type AdvancedMessagePayload = {
 	admin_bar_enabled?: boolean;
 	admin_bar_show_admin?: boolean;
 	admin_bar_show_frontend?: boolean;
-	hidden_features?: string[];
 };
-
-const HIDDEN_FEATURE_OPTIONS = [
-	{ key: 'upcoming', label: __( 'Hide Upcoming', 'updatebee' ) },
-	{ key: 'webhooks', label: __( 'Hide Webhooks', 'updatebee' ) },
-	{ key: 'translations', label: __( 'Hide Translations', 'updatebee' ) },
-	{ key: 'emails', label: __( 'Hide Emails', 'updatebee' ) },
-	{ key: 'scheduling', label: __( 'Hide Scheduling', 'updatebee' ) },
-	{ key: 'tools', label: __( 'Hide Tools', 'updatebee' ) },
-] as const;
 
 /**
  * Normalize a delay-days value.
@@ -87,11 +78,9 @@ const AdvancedMain = () => {
 			? updatebeeAdvanced.discordWebhookUrl
 			: ''
 	);
-	const [ hiddenFeatures, setHiddenFeatures ] = useState< string[] >( () =>
-		Array.isArray( updatebeeAdvanced.hiddenFeatures )
-			? updatebeeAdvanced.hiddenFeatures
-			: []
-	);
+	const hiddenFeatures = Array.isArray( updatebeeAdvanced.hiddenFeatures )
+		? updatebeeAdvanced.hiddenFeatures
+		: [];
 
 	const isBusy =
 		isSaving ||
@@ -252,44 +241,6 @@ const AdvancedMain = () => {
 				setIsSavingSlack( false );
 			} );
 	}, [ slackWebhookUrl, isBusy, showSnackbar ] );
-
-	const handleSaveFeatures = useCallback( () => {
-		if ( isBusy ) {
-			return;
-		}
-
-		setIsSavingFeatures( true );
-		sendCommand< AdvancedMessagePayload >(
-			'updatebee_save_advanced_settings',
-			{
-				nonce: updatebeeAdvanced.saveNonce,
-				hidden_features: JSON.stringify( hiddenFeatures ),
-			}
-		)
-			.then( ( response ) => {
-				const savedFeatures = response.data.data.hidden_features;
-				if ( Array.isArray( savedFeatures ) ) {
-					setHiddenFeatures( savedFeatures );
-				}
-				showSnackbar(
-					response.data.data.message ||
-						__(
-							'Features to hide have been saved. Reload the page to update the navigation.',
-							'updatebee'
-						),
-					'success'
-				);
-			} )
-			.catch( () => {
-				showSnackbar(
-					__( 'Features to hide could not be saved.', 'updatebee' ),
-					'error'
-				);
-			} )
-			.finally( () => {
-				setIsSavingFeatures( false );
-			} );
-	}, [ hiddenFeatures, isBusy, showSnackbar ] );
 
 	/**
 	 * Persist the Discord webhook URL.
@@ -500,64 +451,22 @@ const AdvancedMain = () => {
 					</Card.Content>
 				</Card.Root>
 
-				<Card.Root className="updatebee-advanced-card">
-					<Card.Header>
-						<Card.Title>
-							{ __( 'Hide Features', 'updatebee' ) }
-						</Card.Title>
-					</Card.Header>
-					<Card.Content className="updatebee-advanced-card-content">
-						<p className="updatebee-advanced-card-description">
-							{ __(
-								'Choose which screens and cards to hide from the UpdateBee admin area. Settings, Logs, Plugins, Themes, and Advanced are always available.',
-								'updatebee'
-							) }
-						</p>
-						<div className="updatebee-advanced-card-field">
-							{ HIDDEN_FEATURE_OPTIONS.map( ( feature ) => (
-								<ToggleControl
-									key={ feature.key }
-									label={ feature.label }
-									checked={ hiddenFeatures.includes(
-										feature.key
-									) }
-									disabled={ isBusy }
-									onChange={ ( checked: boolean ) => {
-										setHiddenFeatures( ( current ) =>
-											checked
-												? [
-														...current.filter(
-															( key ) =>
-																key !==
-																feature.key
-														),
-														feature.key,
-													]
-												: current.filter(
-														( key ) =>
-															key !== feature.key
-													)
-										);
-									} }
-								/>
-							) ) }
-						</div>
-						<p className="updatebee-advanced-card-actions">
-							<Button
-								variant="solid"
-								loading={ isSavingFeatures }
-								loadingAnnouncement={ __(
-									'Saving hidden features…',
-									'updatebee'
-								) }
-								disabled={ isBusy }
-								onClick={ handleSaveFeatures }
-							>
-								{ __( 'Save features', 'updatebee' ) }
-							</Button>
-						</p>
-					</Card.Content>
-				</Card.Root>
+				<HideFeaturesDrawer
+					disabled={
+						isSaving ||
+						isSavingUntested ||
+						isSavingKeywords ||
+						isSavingSlack ||
+						isSavingDiscord ||
+						isSavingAdminBar ||
+						isSavingBranding ||
+						isResetting ||
+						isDeactivating
+					}
+					savedFeatures={ hiddenFeatures }
+					onSavingChange={ setIsSavingFeatures }
+					onSnackbar={ showSnackbar }
+				/>
 
 				<Card.Root className="updatebee-advanced-card">
 					<Card.Header>
