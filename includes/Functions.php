@@ -588,17 +588,29 @@ class Functions {
 	}
 
 	/**
-	 * Clears update cache and re-checks version information.
+	 * Re-check plugin, theme, and core versions.
+	 *
+	 * A forced check does not delete the current transients first. WordPress
+	 * replaces them only after a successful response, so a timeout keeps the
+	 * offers already on screen. The extra stats make WordPress run the plugin
+	 * and theme requests instead of treating them as recently checked.
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param bool $force_check Whether to force check updates.
+	 * @param bool $force_check Whether to bypass the recent-check throttle.
 	 */
 	public static function clear_update_cache( bool $force_check = false ): void {
+		if ( $force_check ) {
+			wp_version_check( array(), true );
+			wp_update_plugins( array( 'updatebee' => 1 ) );
+			wp_update_themes( array( 'updatebee' => 1 ) );
+			return;
+		}
+
 		wp_clean_update_cache();
 		wp_update_plugins();
 		wp_update_themes();
-		wp_version_check( array(), $force_check );
+		wp_version_check();
 	}
 
 	/**

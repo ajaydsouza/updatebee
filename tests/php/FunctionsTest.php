@@ -25,6 +25,44 @@ class FunctionsTest extends TestCase {
 	}
 
 	/**
+	 * A forced refresh asks WordPress to check without deleting current offers first.
+	 */
+	public function test_forced_update_check_keeps_current_offers_until_replaced(): void {
+		$calls = array();
+		MonkeyFunctions\when( 'wp_clean_update_cache' )->alias(
+			static function () use ( &$calls ) {
+				$calls[] = array( 'clean' );
+			}
+		);
+		MonkeyFunctions\when( 'wp_version_check' )->alias(
+			static function ( $extra_stats, $force_check ) use ( &$calls ) {
+				$calls[] = array( 'version', $extra_stats, $force_check );
+			}
+		);
+		MonkeyFunctions\when( 'wp_update_plugins' )->alias(
+			static function ( $extra_stats ) use ( &$calls ) {
+				$calls[] = array( 'plugins', $extra_stats );
+			}
+		);
+		MonkeyFunctions\when( 'wp_update_themes' )->alias(
+			static function ( $extra_stats ) use ( &$calls ) {
+				$calls[] = array( 'themes', $extra_stats );
+			}
+		);
+
+		Functions::clear_update_cache( true );
+
+		$this->assertSame(
+			array(
+				array( 'version', array(), true ),
+				array( 'plugins', array( 'updatebee' => 1 ) ),
+				array( 'themes', array( 'updatebee' => 1 ) ),
+			),
+			$calls
+		);
+	}
+
+	/**
 	 * Test settings URL query args on a single site.
 	 */
 	public function test_get_settings_url_adds_tab_query_args() {

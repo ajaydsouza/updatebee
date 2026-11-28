@@ -21,7 +21,7 @@ use UpdateBee\Updates\Init as Updates_Init;
 class Actions {
 
 	/**
-	 * Clear the update cache and check for new versions.
+	 * Check for new versions without discarding current offers first.
 	 *
 	 * @return array{message: string} Completion message.
 	 */
