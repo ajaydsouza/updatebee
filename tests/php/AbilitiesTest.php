@@ -390,6 +390,7 @@ class AbilitiesTest extends TestCase {
 		MonkeyFunctions\when( 'get_site_transient' )->justReturn( (object) array( 'response' => array() ) );
 		MonkeyFunctions\when( 'get_option' )->justReturn( false );
 		MonkeyFunctions\when( 'delete_option' )->justReturn( true );
+		MonkeyFunctions\when( 'wp_cache_delete' )->justReturn( true );
 		MonkeyFunctions\when( 'add_filter' )->justReturn( true );
 		MonkeyFunctions\when( 'remove_filter' )->justReturn( true );
 		MonkeyFunctions\when( 'remove_action' )->justReturn( true );

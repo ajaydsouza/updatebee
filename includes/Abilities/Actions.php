@@ -51,15 +51,21 @@ class Actions {
 	 * Run automatic updates allowed by the current policy.
 	 *
 	 * This can change the site by updating core, plugins, themes, and translations.
-	 * The message summarizes the updater results, including when nothing was installed.
+	 * A held WordPress updater lock does not start another run.
+	 * Otherwise the message summarizes the updater results, including when nothing was installed.
 	 *
 	 * @return array{message: string} Completion message.
 	 */
 	public static function run_auto_updates(): array {
-		$results = Updates_Init::run_auto_updates();
+		$outcome = Updates_Init::run_auto_updates();
+		if ( 'running' === $outcome['status'] ) {
+			return array(
+				'message' => Force_Update_Report::running_message(),
+			);
+		}
 
 		return array(
-			'message' => Force_Update_Report::message( $results ),
+			'message' => Force_Update_Report::message( $outcome['results'] ),
 		);
 	}
 }
