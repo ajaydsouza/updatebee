@@ -8,6 +8,7 @@
 namespace UpdateBee\Tests;
 
 use Brain\Monkey\Functions as MonkeyFunctions;
+use UpdateBee\Abilities\Actions;
 use UpdateBee\Abilities\Policy;
 use UpdateBee\Abilities\Read;
 use UpdateBee\Abilities\Registry;
@@ -326,6 +327,87 @@ class AbilitiesTest extends TestCase {
 
 		$this->assertInstanceOf( \WP_Error::class, $result );
 		$this->assertSame( 'updatebee_plugin_not_found', $result->get_error_code() );
+	}
+
+	/**
+	 * An empty updater run is reported as nothing installed.
+	 *
+	 * A held major release is not attempted, so the updater returns no results
+	 * and the installed version stays unchanged.
+	 */
+	public function test_run_auto_updates_reports_when_nothing_installed(): void {
+		$this->stub_force_update_run(
+			static function () {
+				return array();
+			}
+		);
+
+		$this->assertSame(
+			array(
+				'message' => 'No updates were installed.',
+			),
+			Actions::run_auto_updates()
+		);
+	}
+
+	/**
+	 * The ability message uses the updates WordPress actually installed.
+	 */
+	public function test_run_auto_updates_reports_updater_results(): void {
+		MonkeyFunctions\when( '_n' )->alias(
+			static function ( $singular, $plural, $count ) {
+				return 1 === $count ? $singular : $plural;
+			}
+		);
+		MonkeyFunctions\when( 'number_format_i18n' )->alias( 'strval' );
+
+		$this->stub_force_update_run(
+			static function () {
+				return array(
+					'plugin' => array(
+						(object) array( 'result' => true ),
+					),
+				);
+			}
+		);
+
+		$this->assertSame(
+			array(
+				'message' => '1 plugin updated.',
+			),
+			Actions::run_auto_updates()
+		);
+	}
+
+	/**
+	 * Stub a force-update run so the ability sees chosen updater results.
+	 *
+	 * @param callable $results Results WordPress would return.
+	 */
+	private function stub_force_update_run( callable $results ): void {
+		$this->stub_option_helpers();
+		MonkeyFunctions\when( 'get_site_option' )->justReturn( array() );
+		MonkeyFunctions\when( 'get_site_transient' )->justReturn( (object) array( 'response' => array() ) );
+		MonkeyFunctions\when( 'get_option' )->justReturn( false );
+		MonkeyFunctions\when( 'delete_option' )->justReturn( true );
+		MonkeyFunctions\when( 'add_filter' )->justReturn( true );
+		MonkeyFunctions\when( 'remove_filter' )->justReturn( true );
+		MonkeyFunctions\when( 'remove_action' )->justReturn( true );
+
+		$hooks = array();
+		MonkeyFunctions\when( 'add_action' )->alias(
+			static function ( $hook, $callback ) use ( &$hooks ) {
+				$hooks[ $hook ][] = $callback;
+				return true;
+			}
+		);
+		MonkeyFunctions\when( 'wp_maybe_auto_update' )->alias(
+			static function () use ( &$hooks, $results ) {
+				foreach ( $hooks['automatic_updates_complete'] ?? array() as $callback ) {
+					$callback( $results() );
+				}
+			}
+		);
 	}
 
 	/**

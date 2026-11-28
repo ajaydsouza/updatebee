@@ -2375,7 +2375,7 @@ class Ajax {
 	}
 
 	/**
-	 * Clear the update cache and force a fresh version check.
+	 * Force a fresh version check without discarding current offers first.
 	 */
 	public function refresh_updates(): void {
 		if ( ! Functions::can_access_options() ) {

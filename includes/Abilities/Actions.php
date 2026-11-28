@@ -13,6 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 use UpdateBee\Functions;
+use UpdateBee\Updates\Force_Update_Report;
 use UpdateBee\Updates\Init as Updates_Init;
 
 /**
@@ -21,7 +22,7 @@ use UpdateBee\Updates\Init as Updates_Init;
 class Actions {
 
 	/**
-	 * Clear the update cache and check for new versions.
+	 * Check for new versions without discarding current offers first.
 	 *
 	 * @return array{message: string} Completion message.
 	 */
@@ -50,14 +51,15 @@ class Actions {
 	 * Run automatic updates allowed by the current policy.
 	 *
 	 * This can change the site by updating core, plugins, themes, and translations.
+	 * The message summarizes the updater results, including when nothing was installed.
 	 *
 	 * @return array{message: string} Completion message.
 	 */
 	public static function run_auto_updates(): array {
-		Updates_Init::run_auto_updates();
+		$results = Updates_Init::run_auto_updates();
 
 		return array(
-			'message' => __( 'Force updates completed.', 'updatebee' ),
+			'message' => Force_Update_Report::message( $results ),
 		);
 	}
 }
