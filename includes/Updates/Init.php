@@ -197,6 +197,9 @@ class Init {
 
 		add_action( 'automatic_updates_complete', $capture );
 		add_filter( 'wp_doing_cron', '__return_true' );
+		// The check above cached auto_updater.lock. create_lock() must read the current
+		// row so it can reclaim an expired lock, and must not delete a newer lock.
+		wp_cache_delete( 'auto_updater.lock', 'options' );
 		try {
 			wp_maybe_auto_update();
 		} finally {
@@ -215,6 +218,7 @@ class Init {
 	 *
 	 * Matches WP_Upgrader::create_lock(): auto_updater.lock stores a Unix timestamp
 	 * and stays valid for one hour. An expired lock is left for WordPress to reclaim.
+	 * That read is cached, so an expired timestamp is dropped before this returns.
 	 *
 	 * @return bool True when another update run is still in progress.
 	 */
@@ -224,7 +228,13 @@ class Init {
 			return false;
 		}
 
-		return $lock > ( time() - HOUR_IN_SECONDS );
+		if ( $lock > ( time() - HOUR_IN_SECONDS ) ) {
+			return true;
+		}
+
+		wp_cache_delete( 'auto_updater.lock', 'options' );
+
+		return false;
 	}
 
 	/**

@@ -793,6 +793,7 @@ class UpdatesRuntimeTest extends TestCase {
 			}
 		);
 		MonkeyFunctions\expect( 'delete_option' )->never();
+		MonkeyFunctions\expect( 'wp_cache_delete' )->never();
 		MonkeyFunctions\expect( 'wp_maybe_auto_update' )->never();
 		MonkeyFunctions\expect( 'add_filter' )->never();
 
@@ -813,6 +814,7 @@ class UpdatesRuntimeTest extends TestCase {
 		$this->stub_force_update_hooks( $filters );
 		MonkeyFunctions\when( 'get_option' )->justReturn( false );
 		MonkeyFunctions\expect( 'delete_option' )->never();
+		MonkeyFunctions\expect( 'wp_cache_delete' )->once()->with( 'auto_updater.lock', 'options' );
 		MonkeyFunctions\expect( 'wp_maybe_auto_update' )->once();
 
 		$outcome = Init::run_auto_updates();
@@ -827,20 +829,41 @@ class UpdatesRuntimeTest extends TestCase {
 	 */
 	public function test_run_auto_updates_runs_once_when_lock_is_expired(): void {
 		$filters = array();
+		$calls   = array();
 		$this->stub_force_update_hooks( $filters );
 		MonkeyFunctions\when( 'get_option' )->alias(
-			static function ( $option ) {
+			static function ( $option ) use ( &$calls ) {
+				$calls[] = 'get_option';
 				return 'auto_updater.lock' === $option ? time() - HOUR_IN_SECONDS - 1 : false;
 			}
 		);
+		MonkeyFunctions\when( 'wp_cache_delete' )->alias(
+			static function ( $key, $group = '' ) use ( &$calls ) {
+				$calls[] = array( $key, $group );
+				return true;
+			}
+		);
+		MonkeyFunctions\when( 'wp_maybe_auto_update' )->alias(
+			static function () use ( &$calls ) {
+				$calls[] = 'wp_maybe_auto_update';
+			}
+		);
 		MonkeyFunctions\expect( 'delete_option' )->never();
-		MonkeyFunctions\expect( 'wp_maybe_auto_update' )->once();
 
 		$outcome = Init::run_auto_updates();
 
 		$this->assertSame( 'completed', $outcome['status'] );
 		$this->assertSame( array(), $outcome['results'] );
 		$this->assertNotContains( 'updraftplus_boot_backup', $filters );
+		$this->assertSame(
+			array(
+				'get_option',
+				array( 'auto_updater.lock', 'options' ),
+				array( 'auto_updater.lock', 'options' ),
+				'wp_maybe_auto_update',
+			),
+			$calls
+		);
 	}
 
 	/**
@@ -853,6 +876,7 @@ class UpdatesRuntimeTest extends TestCase {
 			}
 		);
 		MonkeyFunctions\expect( 'delete_option' )->never();
+		MonkeyFunctions\expect( 'wp_cache_delete' )->never();
 		MonkeyFunctions\expect( 'wp_maybe_auto_update' )->never();
 		MonkeyFunctions\expect( 'add_filter' )->never();
 
