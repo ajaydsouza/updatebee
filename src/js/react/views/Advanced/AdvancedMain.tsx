@@ -14,6 +14,7 @@ import AdvancedFooter, {
 import AdvancedDeactivate from './AdvancedDeactivate';
 import AdvancedReset, { type ResetItem } from './AdvancedReset';
 import BrandingDrawer from './BrandingDrawer';
+import HideFeaturesDrawer from './HideFeaturesDrawer';
 import UpgradeNoticeKeywordsDrawer from './UpgradeNoticeKeywordsDrawer';
 
 type AdvancedMessagePayload = {
@@ -59,6 +60,7 @@ const AdvancedMain = () => {
 	const [ isSavingBranding, setIsSavingBranding ] = useState( false );
 	const [ isSavingSlack, setIsSavingSlack ] = useState( false );
 	const [ isSavingDiscord, setIsSavingDiscord ] = useState( false );
+	const [ isSavingFeatures, setIsSavingFeatures ] = useState( false );
 	const [ isResetting, setIsResetting ] = useState( false );
 	const [ isDeactivating, setIsDeactivating ] = useState( false );
 	const [ snackbar, setSnackbar ] = useState< SnackbarState >( {
@@ -76,6 +78,9 @@ const AdvancedMain = () => {
 			? updatebeeAdvanced.discordWebhookUrl
 			: ''
 	);
+	const hiddenFeatures = Array.isArray( updatebeeAdvanced.hiddenFeatures )
+		? updatebeeAdvanced.hiddenFeatures
+		: [];
 
 	const isBusy =
 		isSaving ||
@@ -85,6 +90,7 @@ const AdvancedMain = () => {
 		isSavingBranding ||
 		isSavingSlack ||
 		isSavingDiscord ||
+		isSavingFeatures ||
 		isResetting ||
 		isDeactivating;
 
@@ -445,6 +451,23 @@ const AdvancedMain = () => {
 					</Card.Content>
 				</Card.Root>
 
+				<HideFeaturesDrawer
+					disabled={
+						isSaving ||
+						isSavingUntested ||
+						isSavingKeywords ||
+						isSavingSlack ||
+						isSavingDiscord ||
+						isSavingAdminBar ||
+						isSavingBranding ||
+						isResetting ||
+						isDeactivating
+					}
+					savedFeatures={ hiddenFeatures }
+					onSavingChange={ setIsSavingFeatures }
+					onSnackbar={ showSnackbar }
+				/>
+
 				<Card.Root className="updatebee-advanced-card">
 					<Card.Header>
 						<Card.Title>
@@ -492,98 +515,105 @@ const AdvancedMain = () => {
 					</Card.Content>
 				</Card.Root>
 
-				<Card.Root className="updatebee-advanced-card">
-					<Card.Header>
-						<Card.Title>
-							{ __( 'Slack Notifications', 'updatebee' ) }
-						</Card.Title>
-					</Card.Header>
-					<Card.Content className="updatebee-advanced-card-content">
-						<p className="updatebee-advanced-card-description">
-							{ __(
-								'Incoming webhook URL for Slack. Used by update completion reports and optional email digests.',
-								'updatebee'
-							) }
-						</p>
-						<div className="updatebee-advanced-card-field">
-							<TextControl
-								label={ __( 'Slack webhook URL', 'updatebee' ) }
-								type="url"
-								value={ slackWebhookUrl }
-								onChange={ ( value ) => {
-									setSlackWebhookUrl( value );
-								} }
-								help={ __(
-									'Save an incoming webhook URL to enable Slack notifications across the plugin.',
+				{ ! hiddenFeatures.includes( 'webhooks' ) && (
+					<Card.Root className="updatebee-advanced-card">
+						<Card.Header>
+							<Card.Title>
+								{ __( 'Slack Notifications', 'updatebee' ) }
+							</Card.Title>
+						</Card.Header>
+						<Card.Content className="updatebee-advanced-card-content">
+							<p className="updatebee-advanced-card-description">
+								{ __(
+									'Incoming webhook URL for Slack. Used by update completion reports and optional email digests.',
 									'updatebee'
 								) }
-								disabled={ isBusy }
-							/>
-						</div>
-						<p className="updatebee-advanced-card-actions">
-							<Button
-								variant="solid"
-								loading={ isSavingSlack }
-								loadingAnnouncement={ __(
-									'Saving Slack webhook…',
-									'updatebee'
-								) }
-								disabled={ isBusy }
-								onClick={ handleSaveSlack }
-							>
-								{ __( 'Save webhook', 'updatebee' ) }
-							</Button>
-						</p>
-					</Card.Content>
-				</Card.Root>
+							</p>
+							<div className="updatebee-advanced-card-field">
+								<TextControl
+									label={ __(
+										'Slack webhook URL',
+										'updatebee'
+									) }
+									type="url"
+									value={ slackWebhookUrl }
+									onChange={ ( value ) => {
+										setSlackWebhookUrl( value );
+									} }
+									help={ __(
+										'Save an incoming webhook URL to enable Slack notifications across the plugin.',
+										'updatebee'
+									) }
+									disabled={ isBusy }
+								/>
+							</div>
+							<p className="updatebee-advanced-card-actions">
+								<Button
+									variant="solid"
+									loading={ isSavingSlack }
+									loadingAnnouncement={ __(
+										'Saving Slack webhook…',
+										'updatebee'
+									) }
+									disabled={ isBusy }
+									onClick={ handleSaveSlack }
+								>
+									{ __( 'Save webhook', 'updatebee' ) }
+								</Button>
+							</p>
+						</Card.Content>
+					</Card.Root>
+				) }
 
-				<Card.Root className="updatebee-advanced-card">
-					<Card.Header>
-						<Card.Title>
-							{ __( 'Discord Notifications', 'updatebee' ) }
-						</Card.Title>
-					</Card.Header>
-					<Card.Content className="updatebee-advanced-card-content">
-						<p className="updatebee-advanced-card-description">
-							{ __(
-								'Incoming webhook URL for Discord. Used by update completion reports and optional email digests.',
-								'updatebee'
-							) }
-						</p>
-						<div className="updatebee-advanced-card-field">
-							<TextControl
-								label={ __(
-									'Discord webhook URL',
+				{ ! hiddenFeatures.includes( 'webhooks' ) && (
+					<Card.Root className="updatebee-advanced-card">
+						<Card.Header>
+							<Card.Title>
+								{ __( 'Discord Notifications', 'updatebee' ) }
+							</Card.Title>
+						</Card.Header>
+						<Card.Content className="updatebee-advanced-card-content">
+							<p className="updatebee-advanced-card-description">
+								{ __(
+									'Incoming webhook URL for Discord. Used by update completion reports and optional email digests.',
 									'updatebee'
 								) }
-								type="url"
-								value={ discordWebhookUrl }
-								onChange={ ( value ) => {
-									setDiscordWebhookUrl( value );
-								} }
-								help={ __(
-									'Save an incoming webhook URL to enable Discord notifications across the plugin.',
-									'updatebee'
-								) }
-								disabled={ isBusy }
-							/>
-						</div>
-						<p className="updatebee-advanced-card-actions">
-							<Button
-								variant="solid"
-								loading={ isSavingDiscord }
-								loadingAnnouncement={ __(
-									'Saving Discord webhook…',
-									'updatebee'
-								) }
-								disabled={ isBusy }
-								onClick={ handleSaveDiscord }
-							>
-								{ __( 'Save webhook', 'updatebee' ) }
-							</Button>
-						</p>
-					</Card.Content>
-				</Card.Root>
+							</p>
+							<div className="updatebee-advanced-card-field">
+								<TextControl
+									label={ __(
+										'Discord webhook URL',
+										'updatebee'
+									) }
+									type="url"
+									value={ discordWebhookUrl }
+									onChange={ ( value ) => {
+										setDiscordWebhookUrl( value );
+									} }
+									help={ __(
+										'Save an incoming webhook URL to enable Discord notifications across the plugin.',
+										'updatebee'
+									) }
+									disabled={ isBusy }
+								/>
+							</div>
+							<p className="updatebee-advanced-card-actions">
+								<Button
+									variant="solid"
+									loading={ isSavingDiscord }
+									loadingAnnouncement={ __(
+										'Saving Discord webhook…',
+										'updatebee'
+									) }
+									disabled={ isBusy }
+									onClick={ handleSaveDiscord }
+								>
+									{ __( 'Save webhook', 'updatebee' ) }
+								</Button>
+							</p>
+						</Card.Content>
+					</Card.Root>
+				) }
 
 				<UpgradeNoticeKeywordsDrawer
 					disabled={
@@ -591,6 +621,7 @@ const AdvancedMain = () => {
 						isSavingUntested ||
 						isSavingSlack ||
 						isSavingDiscord ||
+						isSavingFeatures ||
 						isSavingAdminBar ||
 						isSavingBranding ||
 						isResetting ||
@@ -607,6 +638,7 @@ const AdvancedMain = () => {
 						isSavingKeywords ||
 						isSavingSlack ||
 						isSavingDiscord ||
+						isSavingFeatures ||
 						isSavingBranding ||
 						isResetting ||
 						isDeactivating
@@ -624,6 +656,7 @@ const AdvancedMain = () => {
 							isSavingAdminBar ||
 							isSavingSlack ||
 							isSavingDiscord ||
+							isSavingFeatures ||
 							isResetting ||
 							isDeactivating
 						}
