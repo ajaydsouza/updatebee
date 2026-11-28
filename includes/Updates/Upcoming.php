@@ -189,7 +189,7 @@ class Upcoming {
 		$to_version       = isset( $offer['new_version'] ) ? (string) $offer['new_version'] : '';
 		$has_package      = ! empty( $offer['has_package'] );
 		$skipped          = Skip_Version::is_skipped( $type, $id, $to_version );
-		$schedule         = self::schedule_label( $type, $id, $blocked, $skipped, $next_run );
+		$schedule         = self::schedule_label( $type, $id, $from_version, $offer, $blocked, $skipped, $next_run );
 		$has_changelog    = 'theme' === $type ? Changelog::theme_is_available( $id ) : Changelog::plugin_is_available( $id );
 		$changelog_action = 'theme' === $type ? 'updatebee-theme-changelog-' . $id : 'updatebee-plugin-changelog-' . $id;
 
@@ -244,16 +244,78 @@ class Upcoming {
 	}
 
 	/**
+	 * Whether the patch-only policy keeps this offer off the schedule.
+	 *
+	 * A matching upgrade notice still installs, so that offer is not held.
+	 * Unparseable versions are held, matching the updater.
+	 *
+	 * @param string               $type         plugin or theme.
+	 * @param string               $id           Plugin file or theme stylesheet.
+	 * @param string               $from_version Installed version.
+	 * @param array<string, mixed> $offer        Offer from Available_Updates.
+	 * @return bool True when automatic installs stay off.
+	 */
+	private static function held_by_patch_policy( string $type, string $id, string $from_version, array $offer ): bool {
+		if ( 'plugin' !== $type && 'theme' !== $type ) {
+			return false;
+		}
+
+		if ( ! Functions::auto_updates_patches_only( $id, $type ) ) {
+			return false;
+		}
+
+		$to_version = isset( $offer['new_version'] ) ? (string) $offer['new_version'] : '';
+		if ( Functions::is_patch_update( $from_version, $to_version ) ) {
+			return false;
+		}
+
+		if ( self::offer_cuts_the_line( $type, $id, $offer ) ) {
+			return false;
+		}
+
+		return true;
+	}
+
+	/**
+	 * Whether this offer's upgrade notice bypasses the patch-only limit.
+	 *
+	 * @param string               $type  plugin or theme.
+	 * @param string               $id    Plugin file or theme stylesheet.
+	 * @param array<string, mixed> $offer Offer from Available_Updates.
+	 * @return bool True when the notice cuts the line.
+	 */
+	private static function offer_cuts_the_line( string $type, string $id, array $offer ): bool {
+		$notice = isset( $offer['upgrade_notice'] ) ? (string) $offer['upgrade_notice'] : '';
+		if ( '' === $notice ) {
+			return false;
+		}
+
+		$item = (object) array(
+			'upgrade_notice' => $notice,
+			'new_version'    => isset( $offer['new_version'] ) ? (string) $offer['new_version'] : '',
+		);
+		if ( 'plugin' === $type ) {
+			$item->plugin = $id;
+		} else {
+			$item->theme = $id;
+		}
+
+		return Upgrade_Notice_Keywords::cuts_the_line( $item );
+	}
+
+	/**
 	 * Schedule column label.
 	 *
-	 * @param string   $type     plugin or theme.
-	 * @param string   $id       Plugin file or theme stylesheet.
-	 * @param bool     $blocked  Item is blocked.
-	 * @param bool     $skipped  This version is skipped.
-	 * @param int|null $next_run Next automatic install timestamp.
+	 * @param string               $type         plugin or theme.
+	 * @param string               $id           Plugin file or theme stylesheet.
+	 * @param string               $from_version Installed version.
+	 * @param array<string, mixed> $offer        Offer from Available_Updates.
+	 * @param bool                 $blocked      Item is blocked.
+	 * @param bool                 $skipped      This version is skipped.
+	 * @param int|null             $next_run     Next automatic install timestamp.
 	 * @return string Label.
 	 */
-	private static function schedule_label( string $type, string $id, bool $blocked, bool $skipped, ?int $next_run ): string {
+	private static function schedule_label( string $type, string $id, string $from_version, array $offer, bool $blocked, bool $skipped, ?int $next_run ): string {
 		if ( $blocked ) {
 			return __( 'Blocked', 'updatebee' );
 		}
@@ -264,6 +326,10 @@ class Upcoming {
 
 		if ( self::is_version_controlled( $type, $id ) ) {
 			return __( 'Version controlled', 'updatebee' );
+		}
+
+		if ( self::held_by_patch_policy( $type, $id, $from_version, $offer ) ) {
+			return __( 'Held by patch-only policy', 'updatebee' );
 		}
 
 		$run      = $next_run;

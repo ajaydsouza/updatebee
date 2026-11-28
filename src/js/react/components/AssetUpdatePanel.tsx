@@ -119,7 +119,7 @@ const AssetUpdatePanel = ( props: AssetUpdatePanelProps ) => {
 						( nextSkipped
 							? __( 'This version will be skipped.', 'updatebee' )
 							: __(
-									'This version is scheduled again.',
+									'This version skip has been removed.',
 									'updatebee'
 								) ),
 					'success'
@@ -242,14 +242,14 @@ const AssetUpdatePanel = ( props: AssetUpdatePanelProps ) => {
 				loading={ isSkipping }
 				loadingAnnouncement={
 					skipped
-						? __( 'Scheduling this version…', 'updatebee' )
+						? __( 'Removing this version skip…', 'updatebee' )
 						: __( 'Skipping this version…', 'updatebee' )
 				}
 				disabled={ disabled || isUpdating || isSkipping }
 				onClick={ handleSkip }
 			>
 				{ skipped
-					? __( 'Schedule update', 'updatebee' )
+					? __( 'Undo skip', 'updatebee' )
 					: __( 'Skip this version', 'updatebee' ) }
 			</Button>
 			<Button

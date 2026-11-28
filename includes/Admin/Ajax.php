@@ -215,7 +215,7 @@ class Ajax {
 			array(
 				'message' => $this->get_posted_enabled()
 					? __( 'This plugin version will be skipped.', 'updatebee' )
-					: __( 'This plugin version is scheduled again.', 'updatebee' ),
+					: __( 'This plugin version skip has been removed.', 'updatebee' ),
 			)
 		);
 	}
@@ -252,7 +252,7 @@ class Ajax {
 			array(
 				'message' => $this->get_posted_enabled()
 					? __( 'This theme version will be skipped.', 'updatebee' )
-					: __( 'This theme version is scheduled again.', 'updatebee' ),
+					: __( 'This theme version skip has been removed.', 'updatebee' ),
 			)
 		);
 	}
