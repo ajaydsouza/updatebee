@@ -815,6 +815,167 @@ class AbilitiesTest extends TestCase {
 	}
 
 	/**
+	 * An earlier log row keeps its measured version. The current attempt is updated.
+	 */
+	public function test_install_receipt_measures_the_current_attempt(): void {
+		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
+			define( 'WP_PLUGIN_DIR', sys_get_temp_dir() . '/updatebee-manual-run-plugins' );
+		}
+
+		$this->stub_manual_install();
+		ManualRunProbe::$log_rows[ self::REQUEST_ID ] = array(
+			array(
+				'id'                => 7,
+				'slug'              => 'hello',
+				'from_version'      => '0.9',
+				'to_version'        => '1.0',
+				'installed_version' => '1.0',
+				'update_type'       => 'plugin',
+				'update_status'     => 'success',
+				'raw'               => 'Earlier install.',
+			),
+			array(
+				'id'                => 8,
+				'slug'              => 'akismet',
+				'from_version'      => '1.0',
+				'to_version'        => '2.0',
+				'installed_version' => '1.5',
+				'update_type'       => 'plugin',
+				'update_status'     => 'failure',
+				'raw'               => 'A different plugin.',
+			),
+		);
+
+		$result = Manual_Run::install_plugin( $this->plugin_request( 'hello.php', '2.0' ) );
+
+		$this->assertSame( 'hello.php', $result['items'][0]['id'] );
+		$this->assertSame( '1.0', $result['items'][0]['installed_version'] );
+		$this->assertNull( $result['items'][0]['checks']['offer_matched'] );
+		$this->assertSame( 'akismet', $result['items'][1]['id'] );
+		$this->assertSame( '1.5', $result['items'][1]['installed_version'] );
+		$this->assertSame( 'hello.php', $result['items'][2]['id'] );
+		$this->assertSame( '2.0', $result['items'][2]['installed_version'] );
+		$this->assertSame( 41, $result['items'][2]['log_id'] );
+		$this->assertTrue( $result['items'][2]['checks']['offer_matched'] );
+	}
+
+	/**
+	 * A subsite install takes and releases the updater lock on the main site.
+	 */
+	public function test_updater_lock_uses_the_main_site_on_multisite(): void {
+		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
+			define( 'WP_PLUGIN_DIR', sys_get_temp_dir() . '/updatebee-manual-run-plugins' );
+		}
+
+		$this->stub_manual_install();
+		MonkeyFunctions\when( 'is_multisite' )->justReturn( true );
+		MonkeyFunctions\when( 'is_plugin_active_for_network' )->justReturn( false );
+		MonkeyFunctions\when( 'plugin_basename' )->returnArg( 1 );
+		MonkeyFunctions\when( 'get_main_site_id' )->justReturn( 1 );
+
+		$blog   = 4;
+		$events = array();
+		MonkeyFunctions\when( 'get_current_blog_id' )->alias(
+			static function () use ( &$blog ) {
+				return $blog;
+			}
+		);
+		MonkeyFunctions\when( 'switch_to_blog' )->alias(
+			static function ( $site_id ) use ( &$blog, &$events ) {
+				$blog     = (int) $site_id;
+				$events[] = array( 'switch', (int) $site_id );
+			}
+		);
+		MonkeyFunctions\when( 'restore_current_blog' )->alias(
+			static function () use ( &$blog, &$events ) {
+				$blog     = 4;
+				$events[] = 'restore';
+			}
+		);
+
+		$options = &$this->manual_run_options;
+		MonkeyFunctions\when( 'get_option' )->alias(
+			static function ( $key, $fallback = false ) use ( &$options, &$blog, &$events ) {
+				$events[] = array( 'get_option', $key, $blog );
+				if ( 'auto_updater.lock' === $key ) {
+					return 1 === $blog ? time() : false;
+				}
+
+				return $options[ $key ] ?? $fallback;
+			}
+		);
+
+		$held = Manual_Run::install_plugin( $this->plugin_request( 'hello.php', '2.0' ) );
+
+		$this->assert_install_error( $held, 'updatebee_update_in_progress' );
+		$this->assertSame( array(), $this->manual_run_options );
+		$this->assertSame(
+			array(
+				array( 'get_option', 'updatebee_manual_run_' . self::REQUEST_ID, 4 ),
+				array( 'switch', 1 ),
+				array( 'get_option', 'auto_updater.lock', 1 ),
+				'restore',
+			),
+			$events
+		);
+
+		$events = array();
+		MonkeyFunctions\when( 'get_option' )->alias(
+			static function ( $key, $fallback = false ) use ( &$options, &$blog, &$events ) {
+				$events[] = array( 'get_option', $key, $blog );
+				if ( 'auto_updater.lock' === $key ) {
+					return false;
+				}
+
+				return $options[ $key ] ?? $fallback;
+			}
+		);
+		MonkeyFunctions\when( 'get_site_transient' )->alias(
+			static function ( $key ) use ( &$blog, &$events ) {
+				$events[] = array( 'transient', $key, $blog );
+				if ( 'update_plugins' === $key ) {
+					return (object) array(
+						'response' => array(
+							'hello.php' => (object) array(
+								'new_version' => '2.0',
+								'package'     => 'https://example.com/hello.zip',
+							),
+						),
+					);
+				}
+
+				return false;
+			}
+		);
+		MonkeyFunctions\when( 'add_option' )->alias(
+			static function ( $key, $value = '', $deprecated = '', $autoload = 'yes' ) use ( &$options, &$blog, &$events ) {
+				unset( $deprecated, $autoload );
+				$events[] = array( 'add_option', $key, $blog );
+				if ( array_key_exists( $key, $options ) ) {
+					return false;
+				}
+
+				$options[ $key ] = $value;
+				return true;
+			}
+		);
+
+		$installed = Manual_Run::install_plugin( $this->plugin_request( 'hello.php', '2.0' ) );
+
+		$this->assertSame( 'completed', $installed['status'] );
+		$this->assertContains( array( 'transient', 'update_plugins', 4 ), $events );
+		$this->assertContains( array( 'add_option', 'updatebee_manual_run_' . self::REQUEST_ID, 4 ), $events );
+		$lock_read = array_search( array( 'get_option', 'auto_updater.lock', 1 ), $events, true );
+		$policy    = array_search( array( 'transient', 'update_plugins', 4 ), $events, true );
+		$this->assertIsInt( $lock_read );
+		$this->assertIsInt( $policy );
+		$this->assertLessThan( $policy, $lock_read );
+		$this->assertSame( array( 'switch', 1 ), $events[ count( $events ) - 2 ] );
+		$this->assertSame( 'restore', $events[ count( $events ) - 1 ] );
+		$this->assertSame( 4, $blog );
+	}
+
+	/**
 	 * A theme install returns the pinned version.
 	 */
 	public function test_install_theme_update_returns_the_pinned_version(): void {
@@ -1024,6 +1185,7 @@ class AbilitiesTest extends TestCase {
 	 */
 	private function stub_manual_install(): void {
 		$this->stub_receipt_helpers();
+		MonkeyFunctions\when( 'wp_cache_delete' )->justReturn( true );
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Test double for $wpdb.
 		$GLOBALS['wpdb'] = new class() {
 			/**

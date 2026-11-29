@@ -756,8 +756,9 @@ class Manual_Run {
 	/**
 	 * Receipt for an install that the upgrader finished.
 	 *
-	 * Log rows for this request win. The version measured after the install
-	 * replaces the logged target when this request read it.
+	 * Log rows for this request win. The version measured after the install is
+	 * applied to the current attempt. Earlier rows for the same item keep the
+	 * version stored on those rows, and their ids are rewritten to this item.
 	 *
 	 * @param string               $request_id Request id and batch id.
 	 * @param string               $type       plugin or theme.
@@ -777,18 +778,115 @@ class Manual_Run {
 		}
 
 		$receipt = Receipt::from_log_rows( $request_id, $rows );
+		$current = self::current_attempt_index( $receipt['items'], $type, $id, $from, $to );
 		foreach ( $receipt['items'] as $index => $item ) {
-			if ( ! is_array( $item ) || ( $item['type'] ?? '' ) !== $type ) {
+			if ( ! is_array( $item ) || ! self::same_logged_item( $item, $type, $id ) ) {
 				continue;
 			}
 
-			$receipt['items'][ $index ]['id']                = $id;
+			$receipt['items'][ $index ]['id'] = $id;
+			if ( $index !== $current ) {
+				continue;
+			}
+
 			$receipt['items'][ $index ]['installed_version'] = $installed;
 			$receipt['items'][ $index ]['checks']            = Receipt::checks_from( $checks );
-			break;
 		}
 
 		return $receipt;
+	}
+
+	/**
+	 * Newest receipt row written for this attempt.
+	 *
+	 * Batch rows are oldest first, so the last version match is the attempt
+	 * that just finished.
+	 *
+	 * @param array<int, mixed> $items Receipt items.
+	 * @param string            $type  plugin or theme.
+	 * @param string            $id    Plugin basename or theme stylesheet.
+	 * @param string            $from  Installed version before this request.
+	 * @param string            $to    Requested version.
+	 * @return int|null Item index, or null when this attempt was not logged.
+	 */
+	private static function current_attempt_index( array $items, string $type, string $id, string $from, string $to ): ?int {
+		$current = null;
+		foreach ( $items as $index => $item ) {
+			if ( ! is_int( $index ) || ! is_array( $item ) || ! self::is_current_attempt( $item, $type, $id, $from, $to ) ) {
+				continue;
+			}
+
+			$current = $index;
+		}
+
+		return $current;
+	}
+
+	/**
+	 * Whether a receipt row is the install this request just finished.
+	 *
+	 * @param array<string, mixed> $item Receipt item.
+	 * @param string               $type plugin or theme.
+	 * @param string               $id   Plugin basename or theme stylesheet.
+	 * @param string               $from Installed version before this request.
+	 * @param string               $to   Requested version.
+	 * @return bool True when the row records this attempt.
+	 */
+	private static function is_current_attempt( array $item, string $type, string $id, string $from, string $to ): bool {
+		if ( ! self::same_logged_item( $item, $type, $id ) ) {
+			return false;
+		}
+
+		return ( $item['from_version'] ?? '' ) === $from && ( $item['to_version'] ?? '' ) === $to;
+	}
+
+	/**
+	 * Whether a receipt row refers to this plugin or theme.
+	 *
+	 * A log row may store the plugin directory or file slug instead of the
+	 * basename this request used.
+	 *
+	 * @param array<string, mixed> $item Receipt item.
+	 * @param string               $type plugin or theme.
+	 * @param string               $id   Plugin basename or theme stylesheet.
+	 * @return bool True when the row is this item.
+	 */
+	private static function same_logged_item( array $item, string $type, string $id ): bool {
+		if ( ( $item['type'] ?? '' ) !== $type ) {
+			return false;
+		}
+
+		$logged = isset( $item['id'] ) && is_string( $item['id'] ) ? $item['id'] : '';
+
+		return in_array( $logged, self::logged_item_ids( $type, $id ), true );
+	}
+
+	/**
+	 * Ids a log row may use for this plugin or theme.
+	 *
+	 * @param string $type plugin or theme.
+	 * @param string $id   Plugin basename or theme stylesheet.
+	 * @return array<int, string> Request id and the slugs a log row may store.
+	 */
+	private static function logged_item_ids( string $type, string $id ): array {
+		$ids = array( $id );
+		if ( 'plugin' !== $type ) {
+			return $ids;
+		}
+
+		if ( str_contains( $id, '/' ) ) {
+			$directory = dirname( $id );
+			if ( '.' !== $directory && '' !== $directory && '\\' !== $directory ) {
+				$ids[] = $directory;
+			}
+		}
+
+		$slug = basename( $id, '.php' );
+		if ( '' !== $slug ) {
+			$ids[] = $slug;
+		}
+
+		return array_values( array_unique( $ids ) );
 	}
 
 	/**
@@ -1011,37 +1109,83 @@ class Manual_Run {
 	/**
 	 * Take the shared automatic updater lock.
 	 *
-	 * WordPress core's create_lock() inserts auto_updater.lock. Manual installs
-	 * use that same row so they cannot overlap an automatic pass. When the
-	 * upgrader class is not loaded, the read-only lock check is the fallback.
+	 * WordPress core's create_lock() inserts auto_updater.lock on the main site.
+	 * Manual installs use that same row so they cannot overlap an automatic pass.
+	 * When the upgrader class is not loaded, the read-only lock check is the fallback.
 	 *
 	 * @return bool True when this request holds the lock.
 	 */
 	private static function acquire_updater_lock(): bool {
-		if ( ! class_exists( '\WP_Upgrader' ) ) {
-			$file = ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
-			if ( is_readable( $file ) ) {
-				require_once $file;
+		$acquired = self::in_main_site_context(
+			static function (): bool {
+				if ( ! class_exists( '\WP_Upgrader' ) ) {
+					$file = ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+					if ( is_readable( $file ) ) {
+						require_once $file;
+					}
+				}
+
+				if ( class_exists( '\WP_Upgrader' ) && is_callable( array( '\WP_Upgrader', 'create_lock' ) ) ) {
+					if ( function_exists( 'wp_cache_delete' ) ) {
+						wp_cache_delete( 'auto_updater.lock', 'options' );
+					}
+
+					return (bool) \WP_Upgrader::create_lock( 'auto_updater' );
+				}
+
+				return ! Updates_Init::update_in_progress();
 			}
-		}
+		);
 
-		if ( class_exists( '\WP_Upgrader' ) && is_callable( array( '\WP_Upgrader', 'create_lock' ) ) ) {
-			if ( function_exists( 'wp_cache_delete' ) ) {
-				wp_cache_delete( 'auto_updater.lock', 'options' );
-			}
-
-			return (bool) \WP_Upgrader::create_lock( 'auto_updater' );
-		}
-
-		return ! Updates_Init::update_in_progress();
+		return true === $acquired;
 	}
 
 	/**
 	 * Release the updater lock when this request acquired it.
 	 */
 	private static function release_updater_lock(): void {
-		if ( class_exists( '\WP_Upgrader' ) && is_callable( array( '\WP_Upgrader', 'release_lock' ) ) ) {
-			\WP_Upgrader::release_lock( 'auto_updater' );
+		self::in_main_site_context(
+			static function (): void {
+				if ( class_exists( '\WP_Upgrader' ) && is_callable( array( '\WP_Upgrader', 'release_lock' ) ) ) {
+					\WP_Upgrader::release_lock( 'auto_updater' );
+				}
+			}
+		);
+	}
+
+	/**
+	 * Run one lock operation on the main site.
+	 *
+	 * Automatic updates create the lock there. The caller's site is restored
+	 * before policy checks and request records continue.
+	 *
+	 * @param callable $operation Lock acquisition or release.
+	 * @return mixed Operation result.
+	 */
+	private static function in_main_site_context( callable $operation ) {
+		if ( ! function_exists( 'is_multisite' ) || ! is_multisite() ) {
+			return $operation();
+		}
+
+		if (
+			! function_exists( 'get_main_site_id' )
+			|| ! function_exists( 'get_current_blog_id' )
+			|| ! function_exists( 'switch_to_blog' )
+			|| ! function_exists( 'restore_current_blog' )
+		) {
+			return $operation();
+		}
+
+		$main_site_id = (int) get_main_site_id();
+		if ( $main_site_id <= 0 || get_current_blog_id() === $main_site_id ) {
+			return $operation();
+		}
+
+		switch_to_blog( $main_site_id );
+		try {
+			return $operation();
+		} finally {
+			restore_current_blog();
 		}
 	}
 
