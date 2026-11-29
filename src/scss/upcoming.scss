@@ -104,6 +104,39 @@
 	color: #008a20;
 }
 
+.updatebee-upcoming-status {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+
+	svg {
+		display: block;
+		width: 18px;
+		height: 18px;
+		fill: currentcolor;
+	}
+}
+
+.updatebee-upcoming-status-ready {
+	color: #008a20;
+}
+
+.updatebee-upcoming-status-delayed {
+	color: #996800;
+}
+
+.updatebee-upcoming-schedule {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.updatebee-upcoming-schedule-detail {
+	color: #646970;
+	font-size: 13px;
+	line-height: 1.5;
+}
+
 .updatebee-upcoming-run-status-failure {
 	color: #b32d2e;
 }

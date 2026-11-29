@@ -15,8 +15,13 @@ import {
 } from '@wordpress/dataviews';
 import { useCallback, useEffect, useMemo, useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
-import { cancelCircleFilled, published } from '@wordpress/icons';
-import { Button, Stack, useEnableWpCompatOverlaySlot } from '@wordpress/ui';
+import { cancelCircleFilled, published, scheduled } from '@wordpress/icons';
+import {
+	Badge,
+	Button,
+	Stack,
+	useEnableWpCompatOverlaySlot,
+} from '@wordpress/ui';
 import ChangelogModal from '../../components/ChangelogModal';
 import DelayUpdatesModal from '../../components/DelayUpdatesModal';
 import FloatingNotice from '../../components/FloatingNotice';
@@ -32,6 +37,24 @@ import { getUpcomingActions } from './upcoming-actions';
 
 const DELAY_SAVED_EVENT = 'updatebee-delay-saved';
 
+type Readiness =
+	| 'blocked'
+	| 'skipped'
+	| 'version_controlled'
+	| 'patch_held'
+	| 'waiting'
+	| 'unscheduled'
+	| 'eligible';
+
+type RunMoment = {
+	date: string;
+	time: string;
+};
+
+type ScheduleMoment = RunMoment & {
+	timestamp: number;
+};
+
 export type UpcomingItem = {
 	RowId: string;
 	Id: string;
@@ -41,6 +64,9 @@ export type UpcomingItem = {
 	FromVersion: string;
 	ToVersion: string;
 	Schedule: string;
+	Readiness: Readiness;
+	AvailableAt: ScheduleMoment | null;
+	InstallsAt: ScheduleMoment | null;
 	Status: 'blocked' | 'skipped' | 'scheduled';
 	HasPackage: boolean;
 	FullyBlocked: boolean;
@@ -52,11 +78,6 @@ export type UpcomingItem = {
 	UpdateNonce: string;
 	HasChangelog?: boolean;
 	ChangelogNonce?: string;
-};
-
-type RunMoment = {
-	date: string;
-	time: string;
 };
 
 type LastRun = RunMoment & {
@@ -138,8 +159,10 @@ const UpcomingDataViews = ( props: { searchLabel: string } ) => {
 					className="dataviews__search"
 				>
 					<DataViews.Search label={ searchLabel } />
+					<DataViews.FiltersToggle />
 				</Stack>
 			</Stack>
+			<DataViews.FiltersToggled className="dataviews-filters__container" />
 			<DataViews.Layout />
 		</>
 	);
@@ -152,6 +175,128 @@ const UpcomingDataViews = ( props: { searchLabel: string } ) => {
  */
 const versionLabel = ( item: UpcomingItem ): string =>
 	`${ item.FromVersion } → ${ item.ToVersion }`;
+
+/**
+ * Status line for a readiness bucket.
+ *
+ * @param readiness Readiness bucket from the upcoming payload.
+ */
+const readinessLabel = ( readiness: string ): string => {
+	switch ( readiness ) {
+		case 'eligible':
+			return __( 'Ready for next run', 'updatebee' );
+		case 'waiting':
+			return __( 'Waiting for delay', 'updatebee' );
+		case 'blocked':
+			return __( 'Blocked', 'updatebee' );
+		case 'skipped':
+			return __( 'Skipped', 'updatebee' );
+		case 'patch_held':
+			return __( 'Held - Patches Only', 'updatebee' );
+		case 'version_controlled':
+			return __( 'Version controlled', 'updatebee' );
+		default:
+			return __( 'Not scheduled', 'updatebee' );
+	}
+};
+
+/**
+ * Color tone for a readiness bucket.
+ *
+ * @param readiness Readiness bucket from the upcoming payload.
+ */
+const statusTone = ( readiness: string ): string => {
+	if ( 'eligible' === readiness ) {
+		return 'ready';
+	}
+
+	if ( 'waiting' === readiness ) {
+		return 'delayed';
+	}
+
+	return 'neutral';
+};
+
+/**
+ * Date and time joined for a schedule line.
+ *
+ * @param moment Schedule moment from the payload.
+ */
+const momentLabel = ( moment: ScheduleMoment | null | undefined ): string => {
+	if ( ! moment || 'string' !== typeof moment.date || '' === moment.date ) {
+		return '';
+	}
+
+	if ( 'string' !== typeof moment.time || '' === moment.time ) {
+		return moment.date;
+	}
+
+	return sprintf(
+		/* translators: 1: date, 2: time. */
+		__( '%1$s at %2$s', 'updatebee' ),
+		moment.date,
+		moment.time
+	);
+};
+
+/**
+ * Schedule cell: status and its dates in one row.
+ *
+ * @param props      Component props.
+ * @param props.item Upcoming row.
+ */
+const ScheduleCell = ( props: { item: UpcomingItem } ) => {
+	const { item } = props;
+	const readiness = item.Readiness;
+	const tone = statusTone( readiness );
+	const installs = momentLabel( item.InstallsAt );
+	const available = momentLabel( item.AvailableAt );
+
+	const label = readinessLabel( readiness );
+
+	return (
+		<div className="updatebee-upcoming-schedule">
+			{ 'patch_held' === readiness ? (
+				<Badge intent="medium">{ label }</Badge>
+			) : (
+				<span
+					className={ `updatebee-upcoming-status updatebee-upcoming-status-${ tone }` }
+				>
+					{ 'eligible' === readiness && (
+						<span aria-hidden="true">{ published }</span>
+					) }
+					{ 'waiting' === readiness && (
+						<span aria-hidden="true">{ scheduled }</span>
+					) }
+					{ label }
+				</span>
+			) }
+			{ 'eligible' === readiness && '' !== installs && (
+				<span className="updatebee-upcoming-schedule-detail">
+					{ installs }
+				</span>
+			) }
+			{ 'waiting' === readiness && '' !== available && (
+				<span className="updatebee-upcoming-schedule-detail">
+					{ sprintf(
+						/* translators: %s: date and time the delay expires. */
+						__( 'Delay expires %s', 'updatebee' ),
+						available
+					) }
+				</span>
+			) }
+			{ 'waiting' === readiness && '' !== installs && (
+				<span className="updatebee-upcoming-schedule-detail">
+					{ sprintf(
+						/* translators: %s: date and time of the expected automatic install. */
+						__( 'Expected run %s', 'updatebee' ),
+						installs
+					) }
+				</span>
+			) }
+		</div>
+	);
+};
 
 /**
  * Normalize a delay-days value.
@@ -544,6 +689,42 @@ const UpcomingUpdates = () => {
 				label: __( 'Schedule', 'updatebee' ),
 				enableGlobalSearch: false,
 				enableSorting: true,
+				filterBy: {
+					operators: [ 'is' ],
+					isPrimary: true,
+				},
+				elements: [
+					{
+						value: 'eligible',
+						label: __( 'Ready for next run', 'updatebee' ),
+					},
+					{
+						value: 'waiting',
+						label: __( 'Waiting for delay', 'updatebee' ),
+					},
+					{
+						value: 'blocked',
+						label: __( 'Blocked', 'updatebee' ),
+					},
+					{
+						value: 'skipped',
+						label: __( 'Skipped', 'updatebee' ),
+					},
+					{
+						value: 'patch_held',
+						label: __( 'Held - Patches Only', 'updatebee' ),
+					},
+					{
+						value: 'version_controlled',
+						label: __( 'Version controlled', 'updatebee' ),
+					},
+					{
+						value: 'unscheduled',
+						label: __( 'Not scheduled', 'updatebee' ),
+					},
+				],
+				getValue: ( { item } ) => item.Readiness,
+				render: ( { item } ) => <ScheduleCell item={ item } />,
 			},
 		],
 		[]

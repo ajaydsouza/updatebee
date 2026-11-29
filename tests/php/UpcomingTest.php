@@ -188,21 +188,25 @@ class UpcomingTest extends TestCase {
 			null,
 			$this->hello_stamp( $stamp, '1.1' )
 		);
+		$interval = 12 * HOUR_IN_SECONDS;
 		MonkeyFunctions\when( 'wp_get_scheduled_event' )->alias(
-			static function ( $hook ) use ( $next ) {
+			static function ( $hook ) use ( $next, $interval ) {
 				if ( 'wp_version_check' !== $hook ) {
 					return false;
 				}
 
 				return (object) array(
 					'timestamp' => $next,
+					'interval'  => $interval,
 				);
 			}
 		);
 
-		$list    = Upcoming::get_list();
-		$hello   = $this->row_by_id( $list, 'hello.php' );
-		$akismet = $this->row_by_id( $list, 'akismet/akismet.php' );
+		$list      = Upcoming::get_list();
+		$hello     = $this->row_by_id( $list, 'hello.php' );
+		$akismet   = $this->row_by_id( $list, 'akismet/akismet.php' );
+		$available = $stamp + ( 2 * DAY_IN_SECONDS );
+		$installs  = $next + ( 4 * $interval );
 
 		$this->assertSame(
 			array(
@@ -215,11 +219,93 @@ class UpcomingTest extends TestCase {
 		$this->assertSame( 1, $list['waiting'] );
 		$this->assertNull( $list['last_run'] );
 		$this->assertSame( 'Scheduled for ' . gmdate( 'Y-m-d H:i', $next ), $akismet['Schedule'] );
+		$this->assertSame( 'eligible', $akismet['Readiness'] );
+		$this->assertNull( $akismet['AvailableAt'] );
+		$this->assertSame( $this->moment( $next ), $akismet['InstallsAt'] );
 		$this->assertSame(
-			'Delayed until ' . gmdate( 'Y-m-d H:i', $stamp + ( 2 * DAY_IN_SECONDS ) ),
+			'Delayed until ' . gmdate( 'Y-m-d H:i', $available ),
 			$hello['Schedule']
 		);
-		$this->assertArrayNotHasKey( 'Readiness', $hello );
+		$this->assertSame( 'waiting', $hello['Readiness'] );
+		$this->assertSame( $this->moment( $available ), $hello['AvailableAt'] );
+		$this->assertSame( $this->moment( $installs ), $hello['InstallsAt'] );
+	}
+
+	/**
+	 * A delay that lands on an excluded weekday waits for the next allowed day.
+	 */
+	public function test_waiting_install_skips_an_excluded_weekday(): void {
+		$stamp    = time();
+		$next     = $stamp + HOUR_IN_SECONDS;
+		$interval = DAY_IN_SECONDS;
+		$this->stub_site_clock();
+		$this->stub_list_helpers(
+			array(
+				'delay_updates' => 2,
+			),
+			null,
+			$this->hello_stamp( $stamp, '1.1' )
+		);
+		MonkeyFunctions\when( 'wp_get_scheduled_event' )->alias(
+			static function ( $hook ) use ( $next, $interval ) {
+				if ( 'wp_version_check' !== $hook ) {
+					return false;
+				}
+
+				return (object) array(
+					'timestamp' => $next,
+					'interval'  => $interval,
+				);
+			}
+		);
+		MonkeyFunctions\when( 'get_site_option' )->alias(
+			static function ( $key, $default_value = false ) use ( $stamp ) {
+				if ( 'updatebee_options' === $key ) {
+					return array(
+						'delay_updates' => 2,
+					);
+				}
+
+				if ( Delay_Updates::PLUGIN_OPTION === $key ) {
+					return array(
+						'hello.php' => array(
+							'version' => '1.1',
+							'time'    => $stamp,
+						),
+					);
+				}
+
+				if ( 'updatebee_core_cron_schedule' === $key ) {
+					return array(
+						'schedule'  => 'daily',
+						'days_list' => array( 1 ),
+					);
+				}
+
+				return $default_value;
+			}
+		);
+		$weekday_checks = 0;
+		MonkeyFunctions\when( 'get_date_from_gmt' )->alias(
+			static function ( $datetime, $format ) use ( &$weekday_checks ) {
+				unset( $datetime );
+
+				if ( 'w' !== $format ) {
+					return '';
+				}
+
+				++$weekday_checks;
+
+				return 1 === $weekday_checks ? '0' : '1';
+			}
+		);
+
+		$hello    = $this->row_by_id( Upcoming::get_list(), 'hello.php' );
+		$installs = $next + ( 3 * DAY_IN_SECONDS );
+
+		$this->assertSame( 'waiting', $hello['Readiness'] );
+		$this->assertSame( $this->moment( $stamp + ( 2 * DAY_IN_SECONDS ) ), $hello['AvailableAt'] );
+		$this->assertSame( $this->moment( $installs ), $hello['InstallsAt'] );
 	}
 
 	/**
@@ -701,6 +787,20 @@ class UpcomingTest extends TestCase {
 				'version' => $version,
 				'time'    => $stamp,
 			),
+		);
+	}
+
+	/**
+	 * Date, time, and unix time for one column assertion.
+	 *
+	 * @param int $timestamp Unix timestamp.
+	 * @return array{date: string, time: string, timestamp: int} Moment payload.
+	 */
+	private function moment( int $timestamp ): array {
+		return array(
+			'date'      => gmdate( 'Y-m-d', $timestamp ),
+			'time'      => gmdate( 'H:i', $timestamp ),
+			'timestamp' => $timestamp,
 		);
 	}
 
