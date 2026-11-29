@@ -139,7 +139,7 @@ class Update_Plan {
 		}
 
 		$cuts_line = self::notice_cuts_the_line( self::notice_item( $type, $id, $offer ) );
-		if ( ! $cuts_line || ! self::auto_updates_enabled( $id, $type ) ) {
+		if ( ! $cuts_line ) {
 			$eligible = Delay_Updates::get_instance()->eligible_timestamp( $type, $id );
 			if ( null !== $eligible && ( null === $next_run || $eligible > $next_run ) ) {
 				return self::result(
@@ -222,7 +222,7 @@ class Update_Plan {
 			return Automatic_Updater_Override::is_disabled( true );
 		}
 
-		if ( defined( 'DISALLOW_FILE_MODS' ) && DISALLOW_FILE_MODS ) {
+		if ( function_exists( 'wp_is_file_mod_allowed' ) && ! wp_is_file_mod_allowed( 'automatic_updater' ) ) {
 			return true;
 		}
 
