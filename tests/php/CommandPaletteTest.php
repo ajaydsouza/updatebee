@@ -9,13 +9,27 @@ namespace UpdateBee\Tests;
 
 use Brain\Monkey\Actions;
 use Brain\Monkey\Functions as MonkeyFunctions;
+use ReflectionClass;
 use UpdateBee\Admin\Command_Palette;
 use UpdateBee\Options;
+use UpdateBee\Updates\Delay_Updates;
 
 /**
  * Command palette enqueue and capability tests.
  */
 class CommandPaletteTest extends TestCase {
+
+	/**
+	 * Drop the delay singleton created while localizing the current delay.
+	 */
+	protected function tearDown(): void {
+		Options::flush_cache();
+		$reflection = new ReflectionClass( Delay_Updates::class );
+		$property   = $reflection->getProperty( 'instance' );
+		$property->setAccessible( true );
+		$property->setValue( null, null );
+		parent::tearDown();
+	}
 
 	/**
 	 * Run registers the admin enqueue hook.
@@ -95,6 +109,8 @@ class CommandPaletteTest extends TestCase {
 			array(
 				'forceUpdatesNonce'              => 'nonce-updatebee-force-updates',
 				'refreshUpdatesNonce'            => 'nonce-updatebee-refresh-updates',
+				'saveDelayNonce'                 => 'nonce-updatebee-save-upcoming-delay',
+				'delayUpdates'                   => 0,
 				'delayEnabled'                   => false,
 				'ignoreAutomaticUpdaterDisabled' => false,
 			),
@@ -126,6 +142,11 @@ class CommandPaletteTest extends TestCase {
 			'nonce-updatebee-refresh-updates',
 			$captured['localized'][0][2]['refreshUpdatesNonce']
 		);
+		$this->assertSame(
+			'nonce-updatebee-save-upcoming-delay',
+			$captured['localized'][0][2]['saveDelayNonce']
+		);
+		$this->assertSame( 0, $captured['localized'][0][2]['delayUpdates'] );
 		$this->assertFalse( $captured['localized'][0][2]['delayEnabled'] );
 	}
 
@@ -134,6 +155,8 @@ class CommandPaletteTest extends TestCase {
 	 */
 	private function stub_delay_option(): void {
 		Options::flush_cache();
+		MonkeyFunctions\when( 'add_filter' )->justReturn( true );
+		MonkeyFunctions\when( 'add_action' )->justReturn( true );
 		MonkeyFunctions\when( 'get_site_option' )->justReturn( array() );
 		MonkeyFunctions\when( 'apply_filters' )->returnArg( 2 );
 		MonkeyFunctions\when( 'wp_parse_args' )->alias(

@@ -82,6 +82,8 @@ declare const updatebeeTools: UpdateBeeTools;
 interface UpdateBeeCommands {
 	forceUpdatesNonce: string;
 	refreshUpdatesNonce: string;
+	saveDelayNonce: string;
+	delayUpdates: number;
 	delayEnabled: boolean;
 	ignoreAutomaticUpdaterDisabled: boolean;
 }

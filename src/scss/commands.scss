@@ -25,6 +25,20 @@
 	}
 }
 
+.updatebee-delay-modal {
+
+	.components-notice {
+		margin: 0 0 16px;
+	}
+}
+
+.updatebee-delay-modal-footer {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+	margin-top: 16px;
+}
+
 .components-modal__frame.updatebee-command-progress-modal {
 	width: min(20rem, calc(100% - 32px));
 	min-width: 0;

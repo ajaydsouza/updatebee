@@ -18,17 +18,19 @@ import { __, _n, sprintf } from '@wordpress/i18n';
 import { cancelCircleFilled, published } from '@wordpress/icons';
 import { Button, Stack, useEnableWpCompatOverlaySlot } from '@wordpress/ui';
 import ChangelogModal from '../../components/ChangelogModal';
+import DelayUpdatesModal from '../../components/DelayUpdatesModal';
 import FloatingNotice from '../../components/FloatingNotice';
 import sendCommand from '../../../utils/SendCommand';
 import { DATAVIEWS_STORAGE_KEYS } from '../../../utils/dataviews-view-storage';
 import { ErrorFallback } from '../../components/ErrorBoundary';
 import Loader from '../../components/Loader';
 import usePersistedDataView from '../../hooks/usePersistedDataView';
-import UpcomingDelayModal from './UpcomingDelayModal';
 import UpcomingRunResultsModal, {
 	type UpcomingRunResultItem,
 } from './UpcomingRunResultsModal';
 import { getUpcomingActions } from './upcoming-actions';
+
+const DELAY_SAVED_EVENT = 'updatebee-delay-saved';
 
 export type UpcomingItem = {
 	RowId: string;
@@ -351,6 +353,11 @@ const UpcomingUpdates = () => {
 							__( 'Update delay has been saved.', 'updatebee' ),
 						'success'
 					);
+					window.dispatchEvent(
+						new CustomEvent( DELAY_SAVED_EVENT, {
+							detail: payload,
+						} )
+					);
 				} )
 				.catch( ( error: Error ) => {
 					setDelayError(
@@ -371,6 +378,26 @@ const UpcomingUpdates = () => {
 	useEffect( () => {
 		void loadItems();
 	}, [ loadAttempt, loadItems ] );
+
+	useEffect( () => {
+		const onDelaySaved = ( event: Event ) => {
+			if ( ! ( event instanceof CustomEvent ) ) {
+				return;
+			}
+
+			const detail = event.detail as UpcomingPayload | null;
+			if ( ! detail || 'object' !== typeof detail ) {
+				return;
+			}
+
+			applyPayload( detail );
+		};
+
+		window.addEventListener( DELAY_SAVED_EVENT, onDelaySaved );
+		return () => {
+			window.removeEventListener( DELAY_SAVED_EVENT, onDelaySaved );
+		};
+	}, [ applyPayload ] );
 
 	const runAction = useCallback(
 		(
@@ -627,9 +654,9 @@ const UpcomingUpdates = () => {
 					<div className="updatebee-upcoming-summary-footer">
 						<p className="updatebee-upcoming-summary-meta">
 							{ sprintf(
-								/* translators: 1: updates that will install on the next run. 2: updates still waiting on a delay. */
+								/* translators: 1: updates that will install on the next run. 2: updates still inside a delay. */
 								__(
-									'%1$d eligible · %2$d waiting',
+									'%1$d eligible · %2$d delayed',
 									'updatebee'
 								),
 								eligibleCount,
@@ -784,7 +811,7 @@ const UpcomingUpdates = () => {
 					setIsResultsOpen( false );
 				} }
 			/>
-			<UpcomingDelayModal
+			<DelayUpdatesModal
 				isOpen={ isDelayModalOpen }
 				delayDays={ delayUpdates }
 				isSaving={ isSavingDelay }
