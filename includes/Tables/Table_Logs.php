@@ -7,6 +7,8 @@
 
 namespace UpdateBee\Tables;
 
+use UpdateBee\Functions;
+
 /**
  * Do not load directly.
  */
@@ -54,7 +56,7 @@ class Table_Logs extends Tables {
 	 *
 	 * @var string
 	 */
-	protected static $table_version = '1.1.0';
+	protected static $table_version = '1.2.0';
 
 	/**
 	 * Table columns and their schema.
@@ -159,7 +161,33 @@ class Table_Logs extends Tables {
 			'prepare_symbol' => '%s',
 			'mapped_column'  => null,
 		),
+		'batch_id'      => array(
+			'name'           => 'batch_id',
+			'schema'         => 'CHAR(36) NULL',
+			'sanitize'       => array( self::class, 'sanitize_batch_id' ),
+			'validate'       => 'is_string',
+			'prepare_symbol' => '%s',
+			'mapped_column'  => null,
+			'index'          => true,
+		),
 	);
+
+	/**
+	 * Keep a version-4 UUID, or null when the value is not one.
+	 *
+	 * Empty and invalid values stay null so historical rows and events outside
+	 * a run are not stored as empty strings.
+	 *
+	 * @param mixed $value Raw batch ID.
+	 * @return string|null Sanitized UUID, or null.
+	 */
+	public static function sanitize_batch_id( $value ) {
+		if ( ! is_string( $value ) || ! wp_is_uuid( $value, 4 ) ) {
+			return null;
+		}
+
+		return $value;
+	}
 
 	/**
 	 * Get the table version.
@@ -236,6 +264,7 @@ class Table_Logs extends Tables {
 			'sort_direction' => 'desc',
 			'search'         => '',
 			'filters'        => array(),
+			'batch_id'       => '',
 		);
 
 		$args = wp_parse_args( $args, $defaults );
@@ -275,6 +304,16 @@ class Table_Logs extends Tables {
 				$where[]  = "{$column} = %s";
 				$values[] = $filters[ $column ];
 			}
+		}
+
+		$batch_id = '';
+		if ( isset( $args['batch_id'] ) && is_string( $args['batch_id'] ) && '' !== $args['batch_id'] ) {
+			$sanitized = self::sanitize_batch_id( $args['batch_id'] );
+			$batch_id  = is_string( $sanitized ) ? $sanitized : '';
+		}
+		if ( '' !== $batch_id ) {
+			$where[]  = 'batch_id = %s';
+			$values[] = $batch_id;
 		}
 
 		$where_sql = implode( ' AND ', $where );
@@ -344,6 +383,161 @@ class Table_Logs extends Tables {
 		}
 
 		return $row;
+	}
+
+	/**
+	 * Statuses that mean an update was installed or attempted.
+	 *
+	 * @var array<int, string>
+	 */
+	private const OUTCOME_STATUSES = array( 'success', 'security', 'failure', 'fatal', 'rollback' );
+
+	/**
+	 * Statuses counted as a successful install.
+	 *
+	 * @var array<int, string>
+	 */
+	private const SUCCESS_STATUSES = array( 'success', 'security' );
+
+	/**
+	 * Statuses recorded when an update was passed over in a run.
+	 *
+	 * @var array<int, string>
+	 */
+	private const SKIP_STATUSES = array( 'skipped', 'delayed' );
+
+	/**
+	 * Newest batch that installed or failed an update, with normalized rows.
+	 *
+	 * Skipped and delayed rows from that same batch are included. A newer batch
+	 * that only recorded those rows does not hide an earlier install. Blocked
+	 * rows stay out.
+	 *
+	 * @return array<string, mixed>|null Batch summary, or null when none exists.
+	 */
+	public static function get_latest_outcome_batch(): ?array {
+		global $wpdb;
+
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'prepare' ) ) {
+			return null;
+		}
+
+		if ( ! method_exists( $wpdb, 'get_var' ) || ! method_exists( $wpdb, 'get_results' ) ) {
+			return null;
+		}
+
+		$table_name   = \esc_sql( static::get_table_name() );
+		$placeholders = implode( ', ', array_fill( 0, count( self::OUTCOME_STATUSES ), '%s' ) );
+
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name escaped with esc_sql; statuses are a fixed list.
+		$batch_id = $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT batch_id FROM `{$table_name}` WHERE batch_id IS NOT NULL AND update_status IN ({$placeholders}) ORDER BY id DESC LIMIT 1",
+				self::OUTCOME_STATUSES
+			)
+		);
+		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter
+
+		if ( ! is_string( $batch_id ) || ! wp_is_uuid( $batch_id, 4 ) ) {
+			return null;
+		}
+
+		$row_statuses     = array_merge( self::OUTCOME_STATUSES, self::SKIP_STATUSES );
+		$row_placeholders = implode( ', ', array_fill( 0, count( $row_statuses ), '%s' ) );
+
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name escaped with esc_sql; statuses are a fixed list.
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT name, from_version, to_version, update_type, update_status, raw, date FROM `{$table_name}` WHERE batch_id = %s AND update_status IN ({$row_placeholders}) ORDER BY id ASC",
+				array_merge( array( $batch_id ), $row_statuses )
+			),
+			ARRAY_A
+		);
+		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter
+
+		if ( empty( $rows ) || ! is_array( $rows ) ) {
+			return null;
+		}
+
+		$items      = array();
+		$successful = 0;
+		$failed     = 0;
+		$skipped    = 0;
+		$date       = '';
+
+		foreach ( $rows as $row ) {
+			if ( ! is_array( $row ) ) {
+				continue;
+			}
+
+			$status = isset( $row['update_status'] ) ? (string) $row['update_status'] : '';
+			$raw    = isset( $row['raw'] ) ? (string) $row['raw'] : '';
+			$result = self::outcome_result( $status, $raw );
+			if ( null === $result ) {
+				continue;
+			}
+
+			if ( 'success' === $result ) {
+				++$successful;
+			} elseif ( 'failure' === $result ) {
+				++$failed;
+			} else {
+				++$skipped;
+			}
+
+			$items[] = array(
+				'name'         => isset( $row['name'] ) ? (string) $row['name'] : '',
+				'from_version' => isset( $row['from_version'] ) ? (string) $row['from_version'] : '',
+				'to_version'   => isset( $row['to_version'] ) ? (string) $row['to_version'] : '',
+				'update_type'  => isset( $row['update_type'] ) ? (string) $row['update_type'] : '',
+				'result'       => $result,
+			);
+
+			$stored_date = isset( $row['date'] ) ? $row['date'] : '';
+			if ( in_array( $result, array( 'success', 'failure' ), true ) && is_string( $stored_date ) && '' !== $stored_date ) {
+				$date = $stored_date;
+			}
+		}
+
+		if ( empty( $items ) ) {
+			return null;
+		}
+
+		return array(
+			'batch_id'   => $batch_id,
+			'date'       => $date,
+			'successful' => $successful,
+			'failed'     => $failed,
+			'skipped'    => $skipped,
+			'items'      => $items,
+		);
+	}
+
+	/**
+	 * Result label for one row in the latest install batch.
+	 *
+	 * @param string $status Stored update_status.
+	 * @param string $raw    Stored notes, used to tell a version skip from a patch hold.
+	 * @return string|null success, failure, skipped, delayed, patches, or null when the row is left out.
+	 */
+	private static function outcome_result( string $status, string $raw ): ?string {
+		if ( in_array( $status, self::SUCCESS_STATUSES, true ) ) {
+			return 'success';
+		}
+
+		if ( in_array( $status, array( 'failure', 'fatal', 'rollback' ), true ) ) {
+			return 'failure';
+		}
+
+		if ( 'delayed' === $status ) {
+			return 'delayed';
+		}
+
+		if ( 'skipped' === $status ) {
+			return Functions::skip_result_from_notes( $raw );
+		}
+
+		return null;
 	}
 
 	/**

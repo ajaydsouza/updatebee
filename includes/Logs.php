@@ -50,10 +50,45 @@ class Logs {
 	private $is_auto_update = false;
 
 	/**
+	 * UUID for the update run that is writing logs, or null when no run is open.
+	 *
+	 * Static so every Logs instance in the request shares one run.
+	 *
+	 * @var string|null
+	 */
+	private static $batch_id = null;
+
+	/**
+	 * Owner that opened the current batch: automatic or manual.
+	 *
+	 * A later owner cannot close a batch it did not open.
+	 *
+	 * @var string|null
+	 */
+	private static $batch_owner = null;
+
+	/**
+	 * Whether the wp_maybe_auto_update action opened the current automatic batch.
+	 *
+	 * Force updates open the batch before calling wp_maybe_auto_update() directly.
+	 * That call is not inside the action, so wp_version_check() fires the action
+	 * again. The action may close only a batch it opened.
+	 *
+	 * @var bool
+	 */
+	private static $automatic_action_owns_batch = false;
+
+	/**
 	 * Class runner.
 	 */
 	public function run(): void {
 		register_shutdown_function( array( $this, 'perform_shutdown_task' ) );
+
+		// Core runs the updater at priority 10. Open the batch first and close it after that callback returns.
+		// A direct call, used by force updates, is not inside the action, so wp_version_check() fires the
+		// action again and its closing hook must not drop the UUID before the outer run logs its results.
+		add_action( 'wp_maybe_auto_update', array( self::class, 'begin_automatic_batch' ), 0 );
+		add_action( 'wp_maybe_auto_update', array( self::class, 'end_automatic_batch' ), 11 );
 
 		add_action( 'pre_auto_update', array( $this, 'pre_auto_update_version_store' ), 10, 3 );
 
@@ -305,6 +340,82 @@ class Logs {
 	}
 
 	/**
+	 * Open the batch for one automatic update run.
+	 *
+	 * When a batch is already open, this action did not start it and must not close it.
+	 */
+	public static function begin_automatic_batch(): void {
+		$already_open = is_string( self::$batch_id ) && '' !== self::$batch_id && 'automatic' === self::$batch_owner;
+		self::begin_batch( 'automatic' );
+		if ( ! $already_open ) {
+			self::$automatic_action_owns_batch = true;
+		}
+	}
+
+	/**
+	 * Close the automatic update run when this action opened it.
+	 */
+	public static function end_automatic_batch(): void {
+		if ( ! self::$automatic_action_owns_batch ) {
+			return;
+		}
+
+		self::$automatic_action_owns_batch = false;
+		self::end_batch( 'automatic' );
+	}
+
+	/**
+	 * Open a batch for an update run.
+	 *
+	 * A second call keeps the UUID already opened for this run.
+	 *
+	 * @param string $owner automatic|manual.
+	 * @return string Batch UUID.
+	 */
+	public static function begin_batch( string $owner ): string {
+		if ( is_string( self::$batch_id ) && '' !== self::$batch_id ) {
+			return self::$batch_id;
+		}
+
+		self::$batch_id    = wp_generate_uuid4();
+		self::$batch_owner = $owner;
+
+		return self::$batch_id;
+	}
+
+	/**
+	 * Close the batch when the owner that opened it finishes.
+	 *
+	 * @param string $owner automatic|manual.
+	 */
+	public static function end_batch( string $owner ): void {
+		if ( self::$batch_owner !== $owner ) {
+			return;
+		}
+
+		self::$batch_id                    = null;
+		self::$batch_owner                 = null;
+		self::$automatic_action_owns_batch = false;
+	}
+
+	/**
+	 * UUID for the open batch, when it is a version-4 UUID.
+	 *
+	 * @return string|null Batch UUID, or null when no valid run is open.
+	 */
+	public static function current_batch_id(): ?string {
+		if ( ! is_string( self::$batch_id ) || '' === self::$batch_id ) {
+			return null;
+		}
+
+		if ( ! wp_is_uuid( self::$batch_id, 4 ) ) {
+			return null;
+		}
+
+		return self::$batch_id;
+	}
+
+	/**
 	 * Inserts result of upgrade process message to log table.
 	 *
 	 * @param string $name            Upgrade name.
@@ -382,6 +493,12 @@ class Logs {
 		if ( '' !== (string) $stacktrace ) {
 			$row['stacktrace'] = $stacktrace;
 			$formats[]         = '%s';
+		}
+
+		$batch_id = self::current_batch_id();
+		if ( null !== $batch_id ) {
+			$row['batch_id'] = $batch_id;
+			$formats[]       = '%s';
 		}
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Custom logs table insert.
@@ -578,6 +695,9 @@ class Logs {
 	public function perform_shutdown_task(): void {
 		$this->maybe_flush_log_messages();
 
+		// Rows flushed above were opened with the upgrader. Close that run after they are stored.
+		self::end_batch( 'manual' );
+
 		if ( $this->is_auto_update || empty( self::$current_updates ) ) {
 			return;
 		}
@@ -638,6 +758,11 @@ class Logs {
 
 		if ( isset( $options['hook_extra'], $options['hook_extra']['action'] ) && 'update' !== $options['hook_extra']['action'] ) {
 			return $options;
+		}
+
+		// One UUID for every package in this manual upgrader run. An open automatic batch is left alone.
+		if ( ! $this->is_auto_update && isset( $options['hook_extra']['action'] ) && 'update' === $options['hook_extra']['action'] ) {
+			self::begin_batch( 'manual' );
 		}
 
 		if ( isset( $options['hook_extra']['plugin'] ) ) {
@@ -764,6 +889,10 @@ class Logs {
 			return $reply;
 		}
 
+		if ( ! $this->is_auto_update ) {
+			self::begin_batch( 'manual' );
+		}
+
 		global $wp_version;
 
 		$current = get_site_transient( 'update_core' );
@@ -836,6 +965,19 @@ class Logs {
 			return;
 		}
 
+		try {
+			$this->write_manual_upgrader_logs( $hook_extra );
+		} finally {
+			self::end_batch( 'manual' );
+		}
+	}
+
+	/**
+	 * Write the manual rows queued for one upgrader completion.
+	 *
+	 * @param array<string, mixed> $hook_extra Extra arguments passed to the upgrader.
+	 */
+	private function write_manual_upgrader_logs( array $hook_extra ): void {
 		$stacktrace = $this->capture_stacktrace();
 		$notes      = '';
 

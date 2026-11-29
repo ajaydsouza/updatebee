@@ -13,6 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 use UpdateBee\Functions;
+use UpdateBee\Logs;
 use UpdateBee\Options;
 
 /**
@@ -201,8 +202,11 @@ class Init {
 		// row so it can reclaim an expired lock, and must not delete a newer lock.
 		wp_cache_delete( 'auto_updater.lock', 'options' );
 		try {
+			// This calls the function directly, so the wp_maybe_auto_update action never fires.
+			Logs::begin_batch( 'automatic' );
 			wp_maybe_auto_update();
 		} finally {
+			Logs::end_batch( 'automatic' );
 			remove_filter( 'wp_doing_cron', '__return_true' );
 			remove_action( 'automatic_updates_complete', $capture );
 		}

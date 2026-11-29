@@ -1,5 +1,5 @@
 /**
- * Admin command palette actions for refreshing and forcing updates.
+ * Admin command palette actions for refreshing, forcing, and delaying updates.
  */
 import '../../scss/commands.scss';
 import { ReactSpinner1 } from '@mediaron/react-spinners';
@@ -9,13 +9,17 @@ import {
 	createRoot,
 	StrictMode,
 	useCallback,
+	useEffect,
 	useRef,
 	useState,
 } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
+import DelayUpdatesModal from '../react/components/DelayUpdatesModal';
 import ForceUpdatesModal from '../react/components/ForceUpdatesModal';
 import FloatingNotice from '../react/components/FloatingNotice';
 import sendCommand, { type SendCommandData } from '../utils/SendCommand';
+
+const DELAY_SAVED_EVENT = 'updatebee-delay-saved';
 
 const UpdateIcon = () => {
 	return (
@@ -37,6 +41,26 @@ const COMMAND_KEYWORDS = [ 'updatebee', 'plugins', 'themes', 'core' ];
 type MessagePayload = {
 	message?: string;
 	status?: 'completed' | 'no_updates' | 'blocked' | 'running';
+};
+
+type DelaySavedPayload = {
+	message?: string;
+	delay_updates?: number;
+};
+
+/**
+ * Normalize a delay-days value.
+ *
+ * @param value Incoming days value.
+ * @return Non-negative integer days.
+ */
+const normalizeDays = ( value: unknown ): number => {
+	const days = Number( value );
+	if ( Number.isFinite( days ) && days >= 0 ) {
+		return Math.floor( days );
+	}
+
+	return 0;
 };
 
 type NoticeState = {
@@ -84,7 +108,14 @@ const UpdateCommands = () => {
 		null
 	);
 	const [ forceUpdatesOpen, setForceUpdatesOpen ] = useState( false );
+	const [ delayUpdates, setDelayUpdates ] = useState( () =>
+		normalizeDays( updatebeeCommands.delayUpdates )
+	);
+	const [ delayModalOpen, setDelayModalOpen ] = useState( false );
+	const [ isSavingDelay, setIsSavingDelay ] = useState( false );
+	const [ delayError, setDelayError ] = useState( '' );
 	const isRunning = useRef( false );
+	const isSavingDelayRef = useRef( false );
 
 	const showNotice = useCallback(
 		( message: string, type: NoticeState[ 'type' ] ) => {
@@ -103,6 +134,26 @@ const UpdateCommands = () => {
 			...current,
 			isVisible: false,
 		} ) );
+	}, [] );
+
+	useEffect( () => {
+		const onDelaySaved = ( event: Event ) => {
+			if ( ! ( event instanceof CustomEvent ) ) {
+				return;
+			}
+
+			const detail = event.detail as DelaySavedPayload | null;
+			if ( ! detail || 'object' !== typeof detail ) {
+				return;
+			}
+
+			setDelayUpdates( normalizeDays( detail.delay_updates ) );
+		};
+
+		window.addEventListener( DELAY_SAVED_EVENT, onDelaySaved );
+		return () => {
+			window.removeEventListener( DELAY_SAVED_EVENT, onDelaySaved );
+		};
 	}, [] );
 
 	/**
@@ -191,6 +242,23 @@ const UpdateCommands = () => {
 		},
 	} );
 
+	useCommand( {
+		name: 'updatebee/change-update-delay',
+		label: __( 'Change update delay', 'updatebee' ),
+		searchLabel: __( 'Delay plugin and theme updates', 'updatebee' ),
+		icon: <UpdateIcon />,
+		keywords: [ ...COMMAND_KEYWORDS, 'delay' ],
+		callback: ( { close } ) => {
+			close();
+			if ( isRunning.current || isSavingDelayRef.current ) {
+				return;
+			}
+
+			setDelayError( '' );
+			setDelayModalOpen( true );
+		},
+	} );
+
 	/**
 	 * Close the force-updates confirmation without starting a run.
 	 */
@@ -227,6 +295,74 @@ const UpdateCommands = () => {
 		} );
 	};
 
+	/**
+	 * Close the delay modal without saving.
+	 */
+	const handleCloseDelay = useCallback( () => {
+		if ( isSavingDelayRef.current ) {
+			return;
+		}
+
+		setDelayModalOpen( false );
+		setDelayError( '' );
+	}, [] );
+
+	/**
+	 * Save the site-wide delay and tell other screens the new value.
+	 *
+	 * @param days Whole days to wait. Zero clears the delay.
+	 */
+	const handleSaveDelay = useCallback(
+		( days: number ) => {
+			if ( isSavingDelayRef.current ) {
+				return;
+			}
+
+			isSavingDelayRef.current = true;
+			setIsSavingDelay( true );
+			setDelayError( '' );
+
+			void sendCommand< DelaySavedPayload >(
+				'updatebee_save_upcoming_delay',
+				{
+					nonce: updatebeeCommands.saveDelayNonce,
+					delay_updates: days,
+				}
+			)
+				.then( ( response ) => {
+					const payload = response.data.data;
+					setDelayUpdates(
+						normalizeDays( payload?.delay_updates ?? days )
+					);
+					setDelayModalOpen( false );
+					showNotice(
+						payload?.message ||
+							__( 'Update delay has been saved.', 'updatebee' ),
+						'success'
+					);
+					window.dispatchEvent(
+						new CustomEvent( DELAY_SAVED_EVENT, {
+							detail: payload,
+						} )
+					);
+				} )
+				.catch( ( error: Error ) => {
+					setDelayError(
+						error.message ||
+							__(
+								'Update delay could not be saved.',
+								'updatebee'
+							)
+					);
+				} )
+				.finally( () => {
+					isSavingDelayRef.current = false;
+					setIsSavingDelay( false );
+				} );
+		},
+		[ showNotice ]
+	);
+
 	return (
 		<>
 			{ progressLabel && (
@@ -252,12 +388,20 @@ const UpdateCommands = () => {
 			) }
 			<ForceUpdatesModal
 				isOpen={ forceUpdatesOpen }
-				delayEnabled={ updatebeeCommands.delayEnabled }
+				delayEnabled={ 0 < delayUpdates }
 				ignoreAutomaticUpdaterDisabled={
 					updatebeeCommands.ignoreAutomaticUpdaterDisabled
 				}
 				onClose={ handleCloseForceUpdates }
 				onConfirm={ handleConfirmForceUpdates }
+			/>
+			<DelayUpdatesModal
+				isOpen={ delayModalOpen }
+				delayDays={ delayUpdates }
+				isSaving={ isSavingDelay }
+				errorMessage={ delayError }
+				onClose={ handleCloseDelay }
+				onSave={ handleSaveDelay }
 			/>
 			<FloatingNotice
 				key={ notice.id }

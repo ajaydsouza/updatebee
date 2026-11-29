@@ -7,7 +7,7 @@ export const DATAVIEWS_STORAGE_KEYS = {
 	logs: 'updatebee:dataviews:v1:logs',
 	translations: 'updatebee:dataviews:v1:translations',
 	cronEvents: 'updatebee:dataviews:v1:cron-events',
-	upcoming: 'updatebee:dataviews:v1:upcoming',
+	upcoming: 'updatebee:dataviews:v3:upcoming',
 	webhooks: 'updatebee:dataviews:v1:webhooks',
 } as const;
 

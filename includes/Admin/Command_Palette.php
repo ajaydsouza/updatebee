@@ -89,6 +89,8 @@ class Command_Palette {
 			array(
 				'forceUpdatesNonce'              => wp_create_nonce( 'updatebee-force-updates' ),
 				'refreshUpdatesNonce'            => wp_create_nonce( 'updatebee-refresh-updates' ),
+				'saveDelayNonce'                 => wp_create_nonce( 'updatebee-save-upcoming-delay' ),
+				'delayUpdates'                   => Delay_Updates::get_instance()->get_delay_days(),
 				'delayEnabled'                   => Delay_Updates::is_enabled(),
 				'ignoreAutomaticUpdaterDisabled' => Automatic_Updater_Override::can_ignore_for_one_run(),
 			)

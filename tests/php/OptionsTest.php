@@ -83,6 +83,7 @@ class OptionsTest extends TestCase {
 		$this->assertTrue( $options['admin_bar_show_frontend'] );
 		$this->assertFalse( $options['automatic_updater_disabled_override'] );
 		$this->assertSame( array(), $options['hidden_features'] );
+		$this->assertSame( 'dashboard', $options['default_screen'] );
 	}
 
 	/**

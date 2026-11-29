@@ -12,14 +12,24 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+use UpdateBee\Cron\Days_Schedule;
+use UpdateBee\Cron\Updates_Cron;
 use UpdateBee\Emails\Available_Updates;
 use UpdateBee\Functions;
 use UpdateBee\Options;
+use UpdateBee\Tables\Table_Logs;
 
 /**
  * Build the upcoming-updates list.
  */
 class Upcoming {
+
+	/**
+	 * How many intervals to walk while looking for an allowed weekday.
+	 *
+	 * Hourly schedules need about a week of steps to clear a long exclusion.
+	 */
+	private const INSTALL_WEEKDAY_STEP_CAP = 192;
 
 	/**
 	 * Pending plugin and theme rows, the next automatic install, and the site delay.
@@ -48,10 +58,28 @@ class Upcoming {
 			}
 		);
 
+		$eligible = 0;
+		$waiting  = 0;
+		$skipped  = 0;
+		foreach ( $rows as $row ) {
+			$bucket = isset( $row['Readiness'] ) ? (string) $row['Readiness'] : '';
+			if ( 'eligible' === $bucket ) {
+				++$eligible;
+			} elseif ( 'waiting' === $bucket ) {
+				++$waiting;
+			} elseif ( 'skipped' === $bucket || 'patch_held' === $bucket ) {
+				++$skipped;
+			}
+		}
+
 		return array(
-			'items'          => $rows,
-			'next_run_label' => self::next_install_label( $next_run ),
-			'delay_updates'  => absint( Options::get_options( 'delay_updates' ) ),
+			'items'         => $rows,
+			'next_run'      => self::next_run_payload( $next_run ),
+			'eligible'      => $eligible,
+			'waiting'       => $waiting,
+			'skipped'       => $skipped,
+			'last_run'      => self::last_run_payload(),
+			'delay_updates' => absint( Options::get_options( 'delay_updates' ) ),
 		);
 	}
 
@@ -190,7 +218,7 @@ class Upcoming {
 		$to_version       = isset( $offer['new_version'] ) ? (string) $offer['new_version'] : '';
 		$has_package      = ! empty( $offer['has_package'] );
 		$skipped          = Skip_Version::is_skipped( $type, $id, $to_version );
-		$schedule         = self::schedule_label( $type, $id, $from_version, $offer, $blocked, $skipped, $next_run );
+		$schedule         = self::schedule_decision( $type, $id, $from_version, $offer, $blocked, $skipped, $next_run );
 		$has_changelog    = 'theme' === $type ? Changelog::theme_is_available( $id ) : Changelog::plugin_is_available( $id );
 		$changelog_action = 'theme' === $type ? 'updatebee-theme-changelog-' . $id : 'updatebee-plugin-changelog-' . $id;
 
@@ -210,7 +238,10 @@ class Upcoming {
 			'TypeLabel'      => $type_label,
 			'FromVersion'    => $from_version,
 			'ToVersion'      => $to_version,
-			'Schedule'       => $schedule,
+			'Schedule'       => $schedule['label'],
+			'Readiness'      => $schedule['bucket'],
+			'AvailableAt'    => self::moment_payload( $schedule['available_at'] ),
+			'InstallsAt'     => self::moment_payload( $schedule['installs_at'] ),
 			'Status'         => $status,
 			'HasPackage'     => $has_package,
 			'FullyBlocked'   => $fully,
@@ -305,7 +336,7 @@ class Upcoming {
 	}
 
 	/**
-	 * Schedule column label.
+	 * Schedule sentence, readiness bucket, and the timestamps for the table columns.
 	 *
 	 * @param string               $type         plugin or theme.
 	 * @param string               $id           Plugin file or theme stylesheet.
@@ -314,36 +345,241 @@ class Upcoming {
 	 * @param bool                 $blocked      Item is blocked.
 	 * @param bool                 $skipped      This version is skipped.
 	 * @param int|null             $next_run     Next automatic install timestamp.
-	 * @return string Label.
+	 * @return array{bucket: string, label: string, available_at: int|null, installs_at: int|null} Readiness, label, and column timestamps.
 	 */
-	private static function schedule_label( string $type, string $id, string $from_version, array $offer, bool $blocked, bool $skipped, ?int $next_run ): string {
+	private static function schedule_decision( string $type, string $id, string $from_version, array $offer, bool $blocked, bool $skipped, ?int $next_run ): array {
 		if ( $blocked ) {
-			return __( 'Blocked', 'updatebee' );
+			return self::schedule_result( 'blocked', __( 'Blocked', 'updatebee' ) );
 		}
 
 		if ( $skipped ) {
-			return __( 'Skipped', 'updatebee' );
+			return self::schedule_result( 'skipped', __( 'Skipped', 'updatebee' ) );
 		}
 
 		if ( self::is_version_controlled( $type, $id ) ) {
-			return __( 'Version controlled', 'updatebee' );
+			return self::schedule_result( 'version_controlled', __( 'Version controlled', 'updatebee' ) );
 		}
 
 		if ( self::held_by_patch_policy( $type, $id, $from_version, $offer ) ) {
-			return __( 'Held by patch-only policy', 'updatebee' );
+			return self::schedule_result( 'patch_held', __( 'Held by patch-only policy', 'updatebee' ) );
+		}
+
+		if ( ! Functions::auto_updates_enabled( $id, $type ) ) {
+			return self::schedule_result( 'unscheduled', __( 'Not scheduled', 'updatebee' ) );
+		}
+
+		if ( empty( $offer['has_package'] ) ) {
+			return self::schedule_result( 'no_package', __( 'No package available', 'updatebee' ) );
 		}
 
 		$run      = $next_run;
 		$eligible = Delay_Updates::get_instance()->eligible_timestamp( $type, $id );
 		if ( null !== $eligible && ( null === $run || $eligible > $run ) ) {
-			$run = $eligible;
+			return self::schedule_result(
+				'waiting',
+				sprintf(
+					/* translators: %s: date and time the update can install. */
+					__( 'Delayed until %s', 'updatebee' ),
+					self::format_time( $eligible )
+				),
+				$eligible,
+				self::install_timestamp_at_or_after( $eligible, $run, $type )
+			);
 		}
 
 		if ( null === $run ) {
-			return __( 'Not scheduled', 'updatebee' );
+			return self::schedule_result( 'unscheduled', __( 'Not scheduled', 'updatebee' ) );
 		}
 
-		return self::format_time( $run );
+		$install_at = self::next_allowed_weekday( $run, self::scheduled_install_interval(), $type );
+		if ( null === $install_at ) {
+			return self::schedule_result( 'unscheduled', __( 'Not scheduled', 'updatebee' ) );
+		}
+
+		if ( $install_at !== $run ) {
+			return self::schedule_result(
+				'waiting',
+				sprintf(
+					/* translators: %s: date and time of the next permitted automatic install. */
+					__( 'Scheduled for %s', 'updatebee' ),
+					self::format_time( $install_at )
+				),
+				null,
+				$install_at
+			);
+		}
+
+		return self::schedule_result(
+			'eligible',
+			sprintf(
+				/* translators: %s: date and time of the next automatic install. */
+				__( 'Scheduled for %s', 'updatebee' ),
+				self::format_time( $run )
+			),
+			null,
+			$run
+		);
+	}
+
+	/**
+	 * Readiness bucket, schedule sentence, and the timestamps behind the columns.
+	 *
+	 * @param string   $bucket       Readiness bucket.
+	 * @param string   $label        Schedule sentence kept for existing callers.
+	 * @param int|null $available_at Unix time the delay expires, or null when it is not waiting.
+	 * @param int|null $installs_at  Unix time of the automatic install, or null when it will not auto-install.
+	 * @return array{bucket: string, label: string, available_at: int|null, installs_at: int|null} Decision.
+	 */
+	private static function schedule_result( string $bucket, string $label, ?int $available_at = null, ?int $installs_at = null ): array {
+		return array(
+			'bucket'       => $bucket,
+			'label'        => $label,
+			'available_at' => $available_at,
+			'installs_at'  => $installs_at,
+		);
+	}
+
+	/**
+	 * Next automatic install at or after a delay expires.
+	 *
+	 * Steps forward by the core check's interval, then skips weekdays the asset
+	 * schedule excludes. A delay that ends before the next check uses that check
+	 * when the check falls on an allowed weekday.
+	 *
+	 * @param int      $after    Unix time when the item may install.
+	 * @param int|null $next_run Next wp_version_check timestamp.
+	 * @param string   $type     plugin or theme.
+	 * @return int|null Install timestamp, or null when it cannot be projected.
+	 */
+	private static function install_timestamp_at_or_after( int $after, ?int $next_run, string $type ): ?int {
+		if ( null === $next_run ) {
+			return null;
+		}
+
+		if ( $after <= $next_run ) {
+			return self::next_allowed_weekday( $next_run, self::scheduled_install_interval(), $type );
+		}
+
+		$interval = self::scheduled_install_interval();
+		if ( $interval <= 0 ) {
+			return null;
+		}
+
+		$steps     = (int) ceil( ( $after - $next_run ) / $interval );
+		$timestamp = $next_run + ( max( 1, $steps ) * $interval );
+
+		return self::next_allowed_weekday( $timestamp, $interval, $type );
+	}
+
+	/**
+	 * Repeat interval for the scheduled core version check.
+	 *
+	 * @return int Seconds, or 0 when the event does not repeat.
+	 */
+	private static function scheduled_install_interval(): int {
+		$crons = Init::get_update_crons();
+		$event = $crons['version_check'] ?? false;
+		if ( ! is_object( $event ) || ! isset( $event->interval ) ) {
+			return 0;
+		}
+
+		return max( 0, (int) $event->interval );
+	}
+
+	/**
+	 * Move a timestamp onto a weekday the asset schedule allows.
+	 *
+	 * @param int    $timestamp Candidate install timestamp.
+	 * @param int    $interval  Seconds between cron occurrences.
+	 * @param string $type      plugin or theme.
+	 * @return int|null Allowed timestamp, or null when none is found within the step cap.
+	 */
+	private static function next_allowed_weekday( int $timestamp, int $interval, string $type ): ?int {
+		$allowed = self::allowed_install_days( $type );
+		if ( null === $allowed ) {
+			return $timestamp;
+		}
+
+		if ( array() === $allowed ) {
+			return null;
+		}
+
+		for ( $step = 0; $step <= self::INSTALL_WEEKDAY_STEP_CAP; $step++ ) {
+			if ( in_array( self::weekday_number( $timestamp ), $allowed, true ) ) {
+				return $timestamp;
+			}
+
+			if ( $interval <= 0 ) {
+				return null;
+			}
+
+			$timestamp += $interval;
+		}
+
+		return null;
+	}
+
+	/**
+	 * Weekdays the asset schedule allows automatic installs.
+	 *
+	 * Plugins use the plugin schedule and themes use the theme schedule, matching
+	 * the updater's weekday policy. Null when every weekday is allowed, including
+	 * schedules that do not use a day list. Days are numbered 1 (Sunday) through
+	 * 7 (Saturday). A daily schedule stores the days to skip.
+	 *
+	 * @param string $type plugin or theme.
+	 * @return int[]|null Allowed days, or null when none are excluded.
+	 */
+	private static function allowed_install_days( string $type ): ?array {
+		$options  = Updates_Cron::get_cron_options( self::cron_context_for_type( $type ) );
+		$schedule = isset( $options['schedule'] ) ? (string) $options['schedule'] : '';
+		if ( ! Days_Schedule::schedule_uses_weekdays( $schedule ) ) {
+			return null;
+		}
+
+		$listed = isset( $options['days_list'] ) && is_array( $options['days_list'] ) ? $options['days_list'] : array();
+		if ( 'daily' === $schedule ) {
+			$allowed = array_values(
+				array_diff(
+					array( 1, 2, 3, 4, 5, 6, 7 ),
+					array_map( 'absint', $listed )
+				)
+			);
+		} else {
+			$allowed = array_values( array_unique( array_map( 'absint', $listed ) ) );
+		}
+
+		sort( $allowed );
+		if ( array( 1, 2, 3, 4, 5, 6, 7 ) === $allowed ) {
+			return null;
+		}
+
+		return $allowed;
+	}
+
+	/**
+	 * Cron context whose weekday policy applies to an asset.
+	 *
+	 * @param string $type plugin or theme.
+	 * @return string plugins or themes.
+	 */
+	private static function cron_context_for_type( string $type ): string {
+		if ( 'theme' === $type ) {
+			return Updates_Cron::CONTEXT_THEMES;
+		}
+
+		return Updates_Cron::CONTEXT_PLUGINS;
+	}
+
+	/**
+	 * Weekday number for a timestamp, 1 (Sunday) through 7 (Saturday).
+	 *
+	 * @param int $timestamp Unix timestamp.
+	 * @return int Weekday number.
+	 */
+	private static function weekday_number( int $timestamp ): int {
+		// phpcs:ignore WordPress.DateTime.RestrictedFunctions.date_date -- Same GMT string the cron scheduler passes to get_date_from_gmt().
+		return (int) get_date_from_gmt( gmdate( 'Y-m-d H:i', $timestamp ), 'w' ) + 1;
 	}
 
 	/**
@@ -362,21 +598,111 @@ class Upcoming {
 	}
 
 	/**
-	 * Header sentence for the next automatic install.
+	 * Date and time for the next automatic install.
 	 *
 	 * @param int|null $timestamp Next install timestamp.
-	 * @return string Label.
+	 * @return array{date: string, time: string}|null Parts, or null when unscheduled.
 	 */
-	private static function next_install_label( ?int $timestamp ): string {
+	private static function next_run_payload( ?int $timestamp ): ?array {
 		if ( null === $timestamp ) {
-			return __( 'Automatic installs are not scheduled.', 'updatebee' );
+			return null;
 		}
 
-		return sprintf(
-			/* translators: %s: date and time of the next automatic install. */
-			__( 'Next automatic install: %s', 'updatebee' ),
-			self::format_time( $timestamp )
+		return array(
+			'date' => self::format_part( 'date_format', 'F j, Y', $timestamp ),
+			'time' => self::format_part( 'time_format', 'g:i a', $timestamp ),
 		);
+	}
+
+	/**
+	 * Date, time, and unix time for one column value.
+	 *
+	 * @param int|null $timestamp Unix timestamp, or null when the column is empty.
+	 * @return array{date: string, time: string, timestamp: int}|null Parts, or null when empty.
+	 */
+	private static function moment_payload( ?int $timestamp ): ?array {
+		$parts = self::next_run_payload( $timestamp );
+		if ( null === $parts || null === $timestamp ) {
+			return null;
+		}
+
+		$parts['timestamp'] = $timestamp;
+
+		return $parts;
+	}
+
+	/**
+	 * Newest logged install, with each row marked success, failure, or a skip reason.
+	 *
+	 * Log dates are stored with current_time( 'mysql' ), which is already in
+	 * the site timezone. mysql2date() formats that value through wp_date().
+	 * mysql2date( 'U' ) adds the offset a second time, so it is not used here.
+	 *
+	 * @return array<string, mixed>|null Summary, or null when no install batch exists.
+	 */
+	private static function last_run_payload(): ?array {
+		$batch = Table_Logs::get_latest_outcome_batch();
+		if ( null === $batch ) {
+			return null;
+		}
+
+		$stored = isset( $batch['date'] ) ? (string) $batch['date'] : '';
+		$items  = isset( $batch['items'] ) && is_array( $batch['items'] ) ? $batch['items'] : array();
+
+		$batch_id = isset( $batch['batch_id'] ) ? Table_Logs::sanitize_batch_id( $batch['batch_id'] ) : null;
+
+		return array(
+			'date'       => self::format_mysql_local( $stored, 'date_format', 'F j, Y' ),
+			'time'       => self::format_mysql_local( $stored, 'time_format', 'g:i a' ),
+			'successful' => isset( $batch['successful'] ) ? absint( $batch['successful'] ) : 0,
+			'failed'     => isset( $batch['failed'] ) ? absint( $batch['failed'] ) : 0,
+			'skipped'    => isset( $batch['skipped'] ) ? absint( $batch['skipped'] ) : 0,
+			'batch_id'   => is_string( $batch_id ) ? $batch_id : '',
+			'items'      => $items,
+		);
+	}
+
+	/**
+	 * Format one part of a Unix timestamp in the site timezone.
+	 *
+	 * @param string $option   date_format or time_format.
+	 * @param string $fallback Format used when the option is empty.
+	 * @param int    $timestamp Unix timestamp.
+	 * @return string Formatted part.
+	 */
+	private static function format_part( string $option, string $fallback, int $timestamp ): string {
+		$format = trim( (string) get_option( $option ) );
+		if ( '' === $format ) {
+			$format = $fallback;
+		}
+
+		return wp_date( $format, $timestamp );
+	}
+
+	/**
+	 * Format one part of a site-local MySQL datetime.
+	 *
+	 * @param string $mysql    Datetime stored by current_time( 'mysql' ).
+	 * @param string $option   date_format or time_format.
+	 * @param string $fallback Format used when the option is empty.
+	 * @return string Formatted part, or the stored value when it cannot be parsed.
+	 */
+	private static function format_mysql_local( string $mysql, string $option, string $fallback ): string {
+		$format = trim( (string) get_option( $option ) );
+		if ( '' === $format ) {
+			$format = $fallback;
+		}
+
+		if ( '' === $mysql || ! function_exists( 'mysql2date' ) ) {
+			return $mysql;
+		}
+
+		$formatted = mysql2date( $format, $mysql, true );
+		if ( ! is_string( $formatted ) || '' === $formatted ) {
+			return $mysql;
+		}
+
+		return $formatted;
 	}
 
 	/**

@@ -5,7 +5,7 @@ import { Button, Modal, Notice, TextControl } from '@wordpress/components';
 import { useEffect, useState } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
 
-type UpcomingDelayModalProps = {
+type DelayUpdatesModalProps = {
 	isOpen: boolean;
 	delayDays: number;
 	isSaving: boolean;
@@ -41,7 +41,7 @@ const parseEnteredDays = ( value: string ): number | null => {
  *
  * @param props Modal state and save handler.
  */
-const UpcomingDelayModal = ( props: UpcomingDelayModalProps ) => {
+const DelayUpdatesModal = ( props: DelayUpdatesModalProps ) => {
 	const { isOpen, delayDays, isSaving, errorMessage, onClose, onSave } =
 		props;
 	const [ days, setDays ] = useState( String( delayDays ) );
@@ -60,7 +60,7 @@ const UpcomingDelayModal = ( props: UpcomingDelayModalProps ) => {
 
 	return (
 		<Modal
-			className="updatebee-upcoming-delay-modal"
+			className="updatebee-delay-modal"
 			title={ __( 'Change update delay', 'updatebee' ) }
 			onRequestClose={ onClose }
 			shouldCloseOnClickOutside={ ! isSaving }
@@ -87,7 +87,7 @@ const UpcomingDelayModal = ( props: UpcomingDelayModalProps ) => {
 				) }
 				disabled={ isSaving }
 			/>
-			<div className="updatebee-upcoming-delay-modal-footer">
+			<div className="updatebee-delay-modal-footer">
 				<Button
 					variant="secondary"
 					disabled={ isSaving }
@@ -122,4 +122,4 @@ const UpcomingDelayModal = ( props: UpcomingDelayModalProps ) => {
 	);
 };
 
-export default UpcomingDelayModal;
+export default DelayUpdatesModal;

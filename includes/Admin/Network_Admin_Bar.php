@@ -84,7 +84,7 @@ class Network_Admin_Bar {
 					'id'     => 'updatebee-network-automatic-updates',
 					'parent' => 'network-admin',
 					'title'  => _x( 'Automatic Updates', 'Toolbar menu item', 'updatebee' ),
-					'href'   => Functions::get_settings_url(),
+					'href'   => Functions::get_settings_url( 'dashboard' ),
 				)
 			);
 		}

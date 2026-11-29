@@ -90,7 +90,7 @@ class Admin_Bar_Menu {
 			array(
 				'id'    => 'updatebee',
 				'title' => $title,
-				'href'  => Functions::get_settings_url( 'dashboard' ),
+				'href'  => Functions::get_settings_url( Feature_Visibility::get_default_tab() ),
 				'meta'  => array(
 					'title' => $label,
 				),

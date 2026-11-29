@@ -384,6 +384,104 @@ class TableLogsTest extends TestCase {
 	}
 
 	/**
+	 * A valid batch id narrows the page, and an invalid id does not.
+	 */
+	public function test_get_logs_paginated_filters_by_a_valid_batch_id(): void {
+		$this->stub_table_helpers();
+		MonkeyFunctions\when( 'wp_is_uuid' )->alias(
+			static function ( $value, $version = null ) {
+				unset( $version );
+
+				return is_string( $value ) && (bool) preg_match(
+					'/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i',
+					$value
+				);
+			}
+		);
+
+		$wpdb = new class() {
+			/**
+			 * Table prefix.
+			 *
+			 * @var string
+			 */
+			public $base_prefix = 'wp_';
+
+			/**
+			 * Last SQL query.
+			 *
+			 * @var string
+			 */
+			public $query_ran = '';
+
+			/**
+			 * Mock prepare.
+			 *
+			 * @param string $query Query.
+			 * @param mixed  ...$args Args.
+			 * @return string
+			 */
+			public function prepare( $query, ...$args ) {
+				if ( isset( $args[0] ) && is_array( $args[0] ) && 1 === count( $args ) ) {
+					$args = $args[0];
+				}
+
+				foreach ( $args as $arg ) {
+					if ( is_int( $arg ) ) {
+						$query = preg_replace( '/%d/', (string) $arg, $query, 1 );
+						continue;
+					}
+
+					$query = preg_replace( '/%s/', "'" . $arg . "'", $query, 1 );
+				}
+
+				return $query;
+			}
+
+			/**
+			 * Mock get_var.
+			 *
+			 * @param string $query Query.
+			 * @return int
+			 */
+			public function get_var( $query ) {
+				$this->query_ran = $query;
+				return 0;
+			}
+
+			/**
+			 * Mock get_results.
+			 *
+			 * @param string $query Query.
+			 * @return array<int, array<string, mixed>>
+			 */
+			public function get_results( $query ) {
+				$this->query_ran = $query;
+				return array();
+			}
+		};
+
+		$this->set_mock_wpdb( $wpdb );
+
+		$batch_id = '11111111-1111-4111-8111-111111111111';
+		Table_Logs::get_logs_paginated(
+			array(
+				'batch_id' => $batch_id,
+			)
+		);
+
+		$this->assertStringContainsString( "batch_id = '" . $batch_id . "'", $wpdb->query_ran );
+
+		Table_Logs::get_logs_paginated(
+			array(
+				'batch_id' => 'not-a-uuid',
+			)
+		);
+
+		$this->assertStringNotContainsString( 'batch_id =', $wpdb->query_ran );
+	}
+
+	/**
 	 * Paginated logs and exports accept the security status filter.
 	 */
 	public function test_log_queries_accept_security_status_filter(): void {
@@ -467,5 +565,238 @@ class TableLogsTest extends TestCase {
 		);
 
 		$this->assertStringContainsString( "update_status = 'security'", $wpdb->query_ran );
+	}
+
+	/**
+	 * The logs schema stores a nullable, non-unique batch ID.
+	 */
+	public function test_schema_includes_nullable_batch_id_index(): void {
+		$wpdb = new class() {
+			/**
+			 * Table prefix.
+			 *
+			 * @var string
+			 */
+			public $base_prefix = 'wp_';
+
+			/**
+			 * Mock charset clause.
+			 *
+			 * @return string
+			 */
+			public function get_charset_collate() {
+				return 'DEFAULT CHARSET=utf8mb4';
+			}
+		};
+		$this->set_mock_wpdb( $wpdb );
+
+		$method = new \ReflectionMethod( Table_Logs::class, 'get_table_schema' );
+		$method->setAccessible( true );
+		$schema = $method->invoke( null );
+
+		$this->assertSame( '1.2.0', Table_Logs::get_table_version() );
+		$this->assertIsString( $schema );
+		$this->assertStringContainsString( 'batch_id CHAR(36) NULL', $schema );
+		$this->assertStringContainsString( "\nKEY batch_id (batch_id)", $schema );
+		$this->assertStringNotContainsString( 'UNIQUE KEY batch_id', $schema );
+	}
+
+	/**
+	 * The latest install batch ignores a newer batch that only skipped or delayed updates.
+	 */
+	public function test_latest_outcome_batch_skips_a_newer_skipped_only_batch(): void {
+		$this->stub_table_helpers();
+		MonkeyFunctions\when( 'wp_is_uuid' )->alias(
+			static function ( $value, $version = null ) {
+				unset( $version );
+
+				return is_string( $value ) && (bool) preg_match(
+					'/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i',
+					$value
+				);
+			}
+		);
+
+		$outcome = '11111111-1111-4111-8111-111111111111';
+		$skipped = '22222222-2222-4222-8222-222222222222';
+		$wpdb    = new class( $outcome, $skipped ) {
+			/**
+			 * Table prefix.
+			 *
+			 * @var string
+			 */
+			public $base_prefix = 'wp_';
+
+			/**
+			 * Queries sent to the database.
+			 *
+			 * @var array<int, string>
+			 */
+			public $queries = array();
+
+			/**
+			 * Batch that contains an install outcome.
+			 *
+			 * @var string
+			 */
+			private $outcome;
+
+			/**
+			 * Newer batch that never installed anything.
+			 *
+			 * @var string
+			 */
+			private $skipped;
+
+			/**
+			 * Constructor.
+			 *
+			 * @param string $outcome Outcome batch ID.
+			 * @param string $skipped Skipped batch ID.
+			 */
+			public function __construct( string $outcome, string $skipped ) {
+				$this->outcome = $outcome;
+				$this->skipped = $skipped;
+			}
+
+			/**
+			 * Mock wpdb prepare.
+			 *
+			 * @param string $query Query.
+			 * @param mixed  ...$args Args.
+			 * @return string
+			 */
+			public function prepare( $query, ...$args ) {
+				if ( isset( $args[0] ) && is_array( $args[0] ) && 1 === count( $args ) ) {
+					$args = $args[0];
+				}
+
+				foreach ( $args as $arg ) {
+					if ( is_int( $arg ) ) {
+						$query = preg_replace( '/%d/', (string) $arg, $query, 1 );
+						continue;
+					}
+
+					$query = preg_replace( '/%s/', "'" . $arg . "'", $query, 1 );
+				}
+
+				return $query;
+			}
+
+			/**
+			 * Return the outcome batch only when the query asks for install statuses.
+			 *
+			 * @param string $query Query.
+			 * @return string
+			 */
+			public function get_var( $query ) {
+				$this->queries[] = $query;
+				foreach ( array( 'success', 'security', 'failure', 'fatal', 'rollback' ) as $status ) {
+					if ( ! str_contains( $query, "'" . $status . "'" ) ) {
+						return $this->skipped;
+					}
+				}
+
+				return $this->outcome;
+			}
+
+			/**
+			 * Return outcome rows only for the outcome batch.
+			 *
+			 * @param string $query Query.
+			 * @return array<int, array<string, mixed>>
+			 */
+			public function get_results( $query ) {
+				$this->queries[] = $query;
+				if ( ! str_contains( $query, "'" . $this->outcome . "'" ) ) {
+					return array(
+						array(
+							'name'          => 'Skipped Plugin',
+							'from_version'  => '1.0.0',
+							'to_version'    => '1.1.0',
+							'update_type'   => 'plugin',
+							'update_status' => 'skipped',
+							'date'          => '2026-11-28 04:30:00',
+						),
+					);
+				}
+
+				return array(
+					array(
+						'name'          => 'Hello Dolly',
+						'from_version'  => '1.0.0',
+						'to_version'    => '1.1.0',
+						'update_type'   => 'plugin',
+						'update_status' => 'success',
+						'date'          => '2026-11-28 03:15:00',
+					),
+					array(
+						'name'          => 'Akismet',
+						'from_version'  => '5.0',
+						'to_version'    => '5.1',
+						'update_type'   => 'plugin',
+						'update_status' => 'failure',
+						'date'          => '2026-11-28 03:16:00',
+					),
+					array(
+						'name'          => 'WordPress',
+						'from_version'  => '6.7',
+						'to_version'    => '6.7.1',
+						'update_type'   => 'core',
+						'update_status' => 'security',
+						'date'          => '2026-11-28 03:17:00',
+					),
+					array(
+						'name'          => 'Patch Plugin',
+						'from_version'  => '3.0.0',
+						'to_version'    => '4.0.0',
+						'update_type'   => 'plugin',
+						'update_status' => 'skipped',
+						'raw'           => '',
+						'date'          => '2026-11-28 03:18:00',
+					),
+					array(
+						'name'          => 'Version Plugin',
+						'from_version'  => '1.0.0',
+						'to_version'    => '1.2.0',
+						'update_type'   => 'plugin',
+						'update_status' => 'skipped',
+						'raw'           => "updatebee-reason:version\nThis version was skipped.",
+						'date'          => '2026-11-28 03:19:00',
+					),
+					array(
+						'name'          => 'Waiting Plugin',
+						'from_version'  => '2.0.0',
+						'to_version'    => '2.1.0',
+						'update_type'   => 'plugin',
+						'update_status' => 'delayed',
+						'raw'           => '',
+						'date'          => '2026-11-28 04:00:00',
+					),
+				);
+			}
+		};
+		$this->set_mock_wpdb( $wpdb );
+
+		$batch = Table_Logs::get_latest_outcome_batch();
+
+		$this->assertIsArray( $batch );
+		$this->assertSame( $outcome, $batch['batch_id'] );
+		$this->assertSame( '2026-11-28 03:17:00', $batch['date'] );
+		$this->assertSame( 2, $batch['successful'] );
+		$this->assertSame( 1, $batch['failed'] );
+		$this->assertSame( 3, $batch['skipped'] );
+		$this->assertSame(
+			array( 'Hello Dolly', 'Akismet', 'WordPress', 'Patch Plugin', 'Version Plugin', 'Waiting Plugin' ),
+			array_column( $batch['items'], 'name' )
+		);
+		$this->assertSame(
+			array( 'success', 'failure', 'success', 'patches', 'skipped', 'delayed' ),
+			array_column( $batch['items'], 'result' )
+		);
+		$this->assertStringContainsString( 'ORDER BY id DESC LIMIT 1', $wpdb->queries[0] );
+		$this->assertStringNotContainsString( $skipped, $wpdb->queries[0] );
+		$this->assertStringContainsString( "batch_id = '" . $outcome . "'", $wpdb->queries[1] );
+		$this->assertStringContainsString( 'ORDER BY id ASC', $wpdb->queries[1] );
 	}
 }

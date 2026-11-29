@@ -4,10 +4,11 @@
 import { Fill } from '@wordpress/components';
 import { useCallback, useState } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
-import { useFormContext } from 'react-hook-form';
+import { useFormContext, useFormState } from 'react-hook-form';
 import sendCommand from '../../../utils/SendCommand';
 import SaveBar from '../../components/SaveBar';
 import FloatingNotice from '../../components/FloatingNotice';
+import useUnsavedChangesWarning from '../../hooks/useUnsavedChangesWarning';
 import {
 	formToOptions,
 	optionsToForm,
@@ -24,11 +25,10 @@ type SnackbarState = {
 };
 
 const DashboardFooter = () => {
-	const {
-		handleSubmit,
-		reset,
-		formState: { isDirty, errors },
-	} = useFormContext< DashboardSettingsForm >();
+	const { handleSubmit, reset, control } =
+		useFormContext< DashboardSettingsForm >();
+	const { isDirty, errors } = useFormState( { control } );
+	useUnsavedChangesWarning( isDirty );
 	const [ saving, setSaving ] = useState( false );
 	const [ resetting, setResetting ] = useState( false );
 	const [ snackbar, setSnackbar ] = useState< SnackbarState >( {

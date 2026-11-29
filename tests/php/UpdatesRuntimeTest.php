@@ -11,6 +11,7 @@ use Brain\Monkey\Functions as MonkeyFunctions;
 use ReflectionClass;
 use UpdateBee\Abilities\Actions;
 use UpdateBee\Functions;
+use UpdateBee\Logs;
 use UpdateBee\Options;
 use UpdateBee\Updates\Core;
 use UpdateBee\Updates\Delay_Updates;
@@ -40,6 +41,7 @@ class UpdatesRuntimeTest extends TestCase {
 	 * Reset singletons and options cache after each test.
 	 */
 	protected function tearDown(): void {
+		Logs::end_batch( 'automatic' );
 		Options::flush_cache();
 		$this->reset_updates_singleton( Core::class );
 		$this->reset_updates_singleton( Plugins::class );
@@ -587,6 +589,45 @@ class UpdatesRuntimeTest extends TestCase {
 
 		$this->assertCount( 1, $wpdb->insert_calls );
 		$this->assertSame( 'skipped', $wpdb->insert_calls[0][1]['update_status'] );
+		$this->assertStringStartsWith( Functions::SKIP_REASON_PATCHES . "\n", (string) $wpdb->insert_calls[0][1]['raw'] );
+	}
+
+	/**
+	 * A version skip is logged only while an automatic batch is open.
+	 */
+	public function test_log_version_skipped_requires_an_open_batch(): void {
+		$this->stub_option_helpers();
+		$wpdb = $this->setup_skipped_log_mocks();
+		MonkeyFunctions\when( 'get_plugin_data' )->justReturn(
+			array(
+				'Name'    => 'Hello Dolly',
+				'Version' => '1.0.0',
+			)
+		);
+		MonkeyFunctions\when( 'wp_generate_uuid4' )->justReturn( '11111111-1111-4111-8111-111111111111' );
+		MonkeyFunctions\when( 'wp_is_uuid' )->alias(
+			static function ( $value ) {
+				return is_string( $value ) && (bool) preg_match(
+					'/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i',
+					$value
+				);
+			}
+		);
+
+		Functions::log_version_skipped( 'hello.php', 'plugin', '1.1.0' );
+		$this->assertCount( 0, $wpdb->insert_calls );
+
+		Logs::begin_batch( 'automatic' );
+		Functions::log_version_skipped( 'hello.php', 'plugin', '1.1.0' );
+		Logs::end_batch( 'automatic' );
+
+		$this->assertCount( 1, $wpdb->insert_calls );
+		$this->assertSame( 'skipped', $wpdb->insert_calls[0][1]['update_status'] );
+		$this->assertStringStartsWith( Functions::SKIP_REASON_VERSION . "\n", (string) $wpdb->insert_calls[0][1]['raw'] );
+		$this->assertSame(
+			'Automatic update skipped: this version was skipped (installed: 1.0.0, offered: 1.1.0).',
+			Functions::strip_skip_reason( (string) $wpdb->insert_calls[0][1]['raw'] )
+		);
 	}
 
 	/**
@@ -894,6 +935,7 @@ class UpdatesRuntimeTest extends TestCase {
 	 * @param array<int, string> $filters Filter hooks added during the run.
 	 */
 	private function stub_force_update_hooks( array &$filters ): void {
+		MonkeyFunctions\when( 'wp_generate_uuid4' )->justReturn( '11111111-1111-4111-8111-111111111111' );
 		MonkeyFunctions\when( 'add_filter' )->alias(
 			static function ( $hook ) use ( &$filters ) {
 				$filters[] = $hook;

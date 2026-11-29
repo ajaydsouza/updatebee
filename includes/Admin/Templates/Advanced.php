@@ -105,6 +105,7 @@ class Advanced {
 			'adminBarShowAdmin'            => (bool) Options::get_options( Admin_Bar_Menu::OPTION_SHOW_ADMIN ),
 			'adminBarShowFrontend'         => (bool) Options::get_options( Admin_Bar_Menu::OPTION_SHOW_FRONTEND ),
 			'hiddenFeatures'               => Feature_Visibility::get_hidden_features(),
+			'defaultScreen'                => Feature_Visibility::get_default_tab(),
 			'brandingLocked'               => Branding::is_locked(),
 		);
 

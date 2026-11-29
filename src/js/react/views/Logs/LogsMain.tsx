@@ -16,6 +16,7 @@ import {
 	// eslint-disable-next-line @wordpress/no-unsafe-wp-apis
 	__experimentalTruncate as Truncate,
 } from '@wordpress/components';
+import { clearBatchParam, readBatchParam } from '../../../utils/batch-param';
 import sendCommand from '../../../utils/SendCommand';
 import { DATAVIEWS_STORAGE_KEYS } from '../../../utils/dataviews-view-storage';
 import { ErrorFallback } from '../../components/ErrorBoundary';
@@ -277,6 +278,7 @@ const LogsMain = () => {
 		useState< LogDetailPayload | null >( null );
 	const [ detailLoading, setDetailLoading ] = useState( false );
 	const [ detailError, setDetailError ] = useState( '' );
+	const [ batchId, setBatchId ] = useState( readBatchParam );
 	const detailCacheRef = useRef< Map< number, LogDetailPayload > >(
 		new Map()
 	);
@@ -522,6 +524,7 @@ const LogsMain = () => {
 	const visibleLogs = logs;
 
 	useEffect( () => {
+		let stale = false;
 		setIsLoading( true );
 
 		sendCommand< LogsPayload >( 'updatebee_retrieve_logs', {
@@ -532,8 +535,13 @@ const LogsMain = () => {
 			sort_direction: view.sort?.direction ?? 'desc',
 			search: view.search ?? '',
 			filters: view.filters ?? [],
+			batch_id: batchId,
 		} )
 			.then( ( ajaxResponse ) => {
+				if ( stale ) {
+					return;
+				}
+
 				const payload = ajaxResponse.data.data;
 				const nextLogs = Array.isArray( payload.logs )
 					? payload.logs
@@ -547,13 +555,25 @@ const LogsMain = () => {
 				setIsLoaded( true );
 			} )
 			.catch( () => {
+				if ( stale ) {
+					return;
+				}
+
 				setIsError( true );
 				setIsLoaded( true );
 			} )
 			.finally( () => {
+				if ( stale ) {
+					return;
+				}
+
 				setIsLoading( false );
 			} );
-	}, [ view ] );
+
+		return () => {
+			stale = true;
+		};
+	}, [ batchId, view ] );
 
 	if ( ! isLoaded ) {
 		return <Loader />;
@@ -597,6 +617,19 @@ const LogsMain = () => {
 					</Button>
 					<LogsSettingsDrawer onSnackbar={ showSnackbar } />
 				</Stack>
+				{ '' !== batchId && (
+					<p className="updatebee-logs-batch-filter">
+						<Button
+							variant="outline"
+							onClick={ () => {
+								clearBatchParam();
+								setBatchId( '' );
+							} }
+						>
+							{ __( 'Clear Filters', 'updatebee' ) }
+						</Button>
+					</p>
+				) }
 				<DataViews
 					data={ visibleLogs }
 					fields={ fields }

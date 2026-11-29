@@ -35,6 +35,7 @@ class UpcomingTest extends TestCase {
 		}
 		$this->created = array();
 		unset( $GLOBALS['updatebee_test_installed_files'] );
+		unset( $GLOBALS['wpdb'] );
 		Version_Controlled::flush_cache();
 		Options::flush_cache();
 		$this->reset_delay_singleton();
@@ -141,7 +142,8 @@ class UpcomingTest extends TestCase {
 
 		$this->stub_list_helpers(
 			array(
-				'delay_updates' => 1,
+				'plugin_auto_updates' => 'on',
+				'delay_updates'       => 1,
 			),
 			null,
 			$stamps
@@ -152,7 +154,8 @@ class UpcomingTest extends TestCase {
 		Options::flush_cache();
 		$this->stub_list_helpers(
 			array(
-				'delay_updates' => 4,
+				'plugin_auto_updates' => 'on',
+				'delay_updates'       => 4,
 			),
 			null,
 			$stamps
@@ -163,14 +166,521 @@ class UpcomingTest extends TestCase {
 		$this->assertSame( 1, $short_list['delay_updates'] );
 		$this->assertSame( 4, $long_list['delay_updates'] );
 		$this->assertSame(
-			gmdate( 'Y-m-d H:i', $stamp + DAY_IN_SECONDS ),
+			'Delayed until ' . gmdate( 'Y-m-d H:i', $stamp + DAY_IN_SECONDS ),
 			$short['Schedule']
 		);
 		$this->assertSame(
-			gmdate( 'Y-m-d H:i', $stamp + ( 4 * DAY_IN_SECONDS ) ),
+			'Delayed until ' . gmdate( 'Y-m-d H:i', $stamp + ( 4 * DAY_IN_SECONDS ) ),
 			$long['Schedule']
 		);
 		$this->assertNotSame( $short['Schedule'], $long['Schedule'] );
+	}
+
+	/**
+	 * A delayed offer waits, and an offer with no delay installs on the next run.
+	 */
+	public function test_summary_counts_eligible_and_waiting_rows(): void {
+		$stamp = time();
+		$next  = $stamp + HOUR_IN_SECONDS;
+		$this->stub_site_clock();
+		$this->stub_list_helpers(
+			array(
+				'plugin_auto_updates' => 'on',
+				'delay_updates'       => 2,
+			),
+			null,
+			$this->hello_stamp( $stamp, '1.1' )
+		);
+		$interval = 12 * HOUR_IN_SECONDS;
+		MonkeyFunctions\when( 'wp_get_scheduled_event' )->alias(
+			static function ( $hook ) use ( $next, $interval ) {
+				if ( 'wp_version_check' !== $hook ) {
+					return false;
+				}
+
+				return (object) array(
+					'timestamp' => $next,
+					'interval'  => $interval,
+				);
+			}
+		);
+
+		$list      = Upcoming::get_list();
+		$hello     = $this->row_by_id( $list, 'hello.php' );
+		$akismet   = $this->row_by_id( $list, 'akismet/akismet.php' );
+		$available = $stamp + ( 2 * DAY_IN_SECONDS );
+		$installs  = $next + ( 4 * $interval );
+
+		$this->assertSame(
+			array(
+				'date' => gmdate( 'Y-m-d', $next ),
+				'time' => gmdate( 'H:i', $next ),
+			),
+			$list['next_run']
+		);
+		$this->assertSame( 1, $list['eligible'] );
+		$this->assertSame( 1, $list['waiting'] );
+		$this->assertSame( 0, $list['skipped'] );
+		$this->assertNull( $list['last_run'] );
+		$this->assertSame( 'Scheduled for ' . gmdate( 'Y-m-d H:i', $next ), $akismet['Schedule'] );
+		$this->assertSame( 'eligible', $akismet['Readiness'] );
+		$this->assertNull( $akismet['AvailableAt'] );
+		$this->assertSame( $this->moment( $next ), $akismet['InstallsAt'] );
+		$this->assertSame(
+			'Delayed until ' . gmdate( 'Y-m-d H:i', $available ),
+			$hello['Schedule']
+		);
+		$this->assertSame( 'waiting', $hello['Readiness'] );
+		$this->assertSame( $this->moment( $available ), $hello['AvailableAt'] );
+		$this->assertSame( $this->moment( $installs ), $hello['InstallsAt'] );
+	}
+
+	/**
+	 * A delay that lands on an excluded weekday waits for the next allowed day.
+	 */
+	public function test_waiting_install_skips_an_excluded_weekday(): void {
+		$stamp    = time();
+		$next     = $stamp + HOUR_IN_SECONDS;
+		$interval = DAY_IN_SECONDS;
+		$this->stub_site_clock();
+		$this->stub_list_helpers(
+			array(
+				'plugin_auto_updates' => 'on',
+				'delay_updates'       => 2,
+			),
+			$this->hello_offer( '1.1' ),
+			$this->hello_stamp( $stamp, '1.1' ),
+			$this->hello_plugin( '1.0' )
+		);
+		MonkeyFunctions\when( 'wp_get_scheduled_event' )->alias(
+			static function ( $hook ) use ( $next, $interval ) {
+				if ( 'wp_version_check' !== $hook ) {
+					return false;
+				}
+
+				return (object) array(
+					'timestamp' => $next,
+					'interval'  => $interval,
+				);
+			}
+		);
+		MonkeyFunctions\when( 'get_site_option' )->alias(
+			static function ( $key, $default_value = false ) use ( $stamp ) {
+				if ( 'updatebee_options' === $key ) {
+					return array(
+						'plugin_auto_updates' => 'on',
+						'delay_updates'       => 2,
+					);
+				}
+
+				if ( Delay_Updates::PLUGIN_OPTION === $key ) {
+					return array(
+						'hello.php' => array(
+							'version' => '1.1',
+							'time'    => $stamp,
+						),
+					);
+				}
+
+				if ( 'updatebee_plugin_cron_schedule' === $key ) {
+					return array(
+						'schedule'  => 'daily',
+						'days_list' => array( 1 ),
+					);
+				}
+
+				return $default_value;
+			}
+		);
+		$weekday_checks = 0;
+		MonkeyFunctions\when( 'get_date_from_gmt' )->alias(
+			static function ( $datetime, $format ) use ( &$weekday_checks ) {
+				unset( $datetime );
+
+				if ( 'w' !== $format ) {
+					return '';
+				}
+
+				++$weekday_checks;
+
+				return 1 === $weekday_checks ? '0' : '1';
+			}
+		);
+
+		$hello    = $this->row_by_id( Upcoming::get_list(), 'hello.php' );
+		$installs = $next + ( 3 * DAY_IN_SECONDS );
+
+		$this->assertSame( 'waiting', $hello['Readiness'] );
+		$this->assertSame( $this->moment( $stamp + ( 2 * DAY_IN_SECONDS ) ), $hello['AvailableAt'] );
+		$this->assertSame( $this->moment( $installs ), $hello['InstallsAt'] );
+	}
+
+	/**
+	 * An offer that is otherwise ready waits when the next run is an excluded weekday.
+	 */
+	public function test_eligible_install_skips_an_excluded_weekday(): void {
+		$stamp    = time();
+		$next     = $stamp + HOUR_IN_SECONDS;
+		$interval = DAY_IN_SECONDS;
+		$this->stub_site_clock();
+		$this->stub_list_helpers(
+			array(),
+			$this->hello_offer( '1.1' ),
+			array(),
+			$this->hello_plugin( '1.0' )
+		);
+		MonkeyFunctions\when( 'wp_get_scheduled_event' )->alias(
+			static function ( $hook ) use ( $next, $interval ) {
+				if ( 'wp_version_check' !== $hook ) {
+					return false;
+				}
+
+				return (object) array(
+					'timestamp' => $next,
+					'interval'  => $interval,
+				);
+			}
+		);
+		MonkeyFunctions\when( 'get_site_option' )->alias(
+			static function ( $key, $default_value = false ) {
+				if ( 'updatebee_options' === $key ) {
+					return array(
+						'plugin_auto_updates' => 'on',
+					);
+				}
+
+				if ( 'updatebee_plugin_cron_schedule' === $key ) {
+					return array(
+						'schedule'  => 'daily',
+						'days_list' => array( 1 ),
+					);
+				}
+
+				return $default_value;
+			}
+		);
+		$weekday_checks = 0;
+		MonkeyFunctions\when( 'get_date_from_gmt' )->alias(
+			static function ( $datetime, $format ) use ( &$weekday_checks ) {
+				unset( $datetime );
+
+				if ( 'w' !== $format ) {
+					return '';
+				}
+
+				++$weekday_checks;
+
+				return 1 === $weekday_checks ? '0' : '1';
+			}
+		);
+
+		$list  = Upcoming::get_list();
+		$hello = $this->row_by_id( $list, 'hello.php' );
+
+		$this->assertSame( 0, $list['eligible'] );
+		$this->assertSame( 'waiting', $hello['Readiness'] );
+		$this->assertNull( $hello['AvailableAt'] );
+		$this->assertSame( $this->moment( $next + DAY_IN_SECONDS ), $hello['InstallsAt'] );
+		$this->assertSame(
+			'Scheduled for ' . gmdate( 'Y-m-d H:i', $next + DAY_IN_SECONDS ),
+			$hello['Schedule']
+		);
+	}
+
+	/**
+	 * Disabled automatic updates leave the row installable by hand and off the schedule.
+	 */
+	public function test_disabled_auto_updates_are_not_eligible(): void {
+		$stamp = time();
+		$next  = $stamp + HOUR_IN_SECONDS;
+		$this->stub_site_clock();
+		$this->stub_list_helpers(
+			array(
+				'plugin_auto_updates' => 'off',
+			),
+			$this->hello_offer( '1.1' ),
+			array(),
+			$this->hello_plugin( '1.0' )
+		);
+		MonkeyFunctions\when( 'wp_get_scheduled_event' )->alias(
+			static function ( $hook ) use ( $next ) {
+				if ( 'wp_version_check' !== $hook ) {
+					return false;
+				}
+
+				return (object) array(
+					'timestamp' => $next,
+					'interval'  => DAY_IN_SECONDS,
+				);
+			}
+		);
+
+		$list = Upcoming::get_list();
+		$row  = $this->row_by_id( $list, 'hello.php' );
+
+		$this->assertSame( 0, $list['eligible'] );
+		$this->assertSame( 'unscheduled', $row['Readiness'] );
+		$this->assertNull( $row['InstallsAt'] );
+		$this->assertTrue( $row['CanUpdate'] );
+	}
+
+	/**
+	 * Custom selections schedule only the chosen plugin or theme.
+	 */
+	public function test_custom_auto_update_selection_limits_eligibility(): void {
+		$stamp = time();
+		$next  = $stamp + HOUR_IN_SECONDS;
+		$this->stub_site_clock();
+		$this->stub_list_helpers(
+			array(
+				'plugin_auto_updates'        => 'on',
+				'plugin_auto_updates_custom' => 'on',
+				'auto_update_plugins'        => array( 'hello.php' ),
+				'theme_auto_updates'         => 'on',
+				'theme_auto_updates_custom'  => 'on',
+				'auto_update_themes'         => array( 'chosen' ),
+			)
+		);
+		MonkeyFunctions\when( 'wp_get_scheduled_event' )->alias(
+			static function ( $hook ) use ( $next ) {
+				if ( 'wp_version_check' !== $hook ) {
+					return false;
+				}
+
+				return (object) array(
+					'timestamp' => $next,
+					'interval'  => DAY_IN_SECONDS,
+				);
+			}
+		);
+		MonkeyFunctions\when( 'wp_parse_url' )->justReturn( false );
+		MonkeyFunctions\when( 'wp_get_themes' )->justReturn(
+			array(
+				'chosen' => new class() {
+					/**
+					 * Theme header value.
+					 *
+					 * @param string $key Header key.
+					 * @return string
+					 */
+					public function get( $key ) {
+						return 'Version' === $key ? '1.0' : 'Chosen';
+					}
+				},
+				'other'  => new class() {
+					/**
+					 * Theme header value.
+					 *
+					 * @param string $key Header key.
+					 * @return string
+					 */
+					public function get( $key ) {
+						return 'Version' === $key ? '1.0' : 'Other';
+					}
+				},
+			)
+		);
+		MonkeyFunctions\when( 'get_site_transient' )->alias(
+			static function ( $key ) {
+				if ( 'update_plugins' === $key ) {
+					return (object) array(
+						'response' => array(
+							'hello.php'           => (object) array(
+								'new_version' => '1.1',
+								'package'     => 'https://downloads.example.com/hello.zip',
+							),
+							'akismet/akismet.php' => (object) array(
+								'new_version' => '5.1',
+								'package'     => 'https://downloads.example.com/akismet.zip',
+							),
+						),
+					);
+				}
+
+				if ( 'update_themes' === $key ) {
+					return (object) array(
+						'response' => array(
+							'chosen' => array(
+								'new_version' => '2.0',
+								'package'     => 'https://downloads.example.com/chosen.zip',
+							),
+							'other'  => array(
+								'new_version' => '2.0',
+								'package'     => 'https://downloads.example.com/other.zip',
+							),
+						),
+					);
+				}
+
+				return false;
+			}
+		);
+
+		$list    = Upcoming::get_list();
+		$hello   = $this->row_by_id( $list, 'hello.php' );
+		$akismet = $this->row_by_id( $list, 'akismet/akismet.php' );
+		$chosen  = $this->row_by_id( $list, 'chosen' );
+		$other   = $this->row_by_id( $list, 'other' );
+
+		$this->assertSame( 'eligible', $hello['Readiness'] );
+		$this->assertSame( $this->moment( $next ), $hello['InstallsAt'] );
+		$this->assertTrue( $hello['CanUpdate'] );
+		$this->assertSame( 'unscheduled', $akismet['Readiness'] );
+		$this->assertNull( $akismet['InstallsAt'] );
+		$this->assertTrue( $akismet['CanUpdate'] );
+		$this->assertSame( 'eligible', $chosen['Readiness'] );
+		$this->assertSame( $this->moment( $next ), $chosen['InstallsAt'] );
+		$this->assertTrue( $chosen['CanUpdate'] );
+		$this->assertSame( 'unscheduled', $other['Readiness'] );
+		$this->assertNull( $other['InstallsAt'] );
+		$this->assertTrue( $other['CanUpdate'] );
+	}
+
+	/**
+	 * An offer with no installable package is not ready for the next automatic run.
+	 */
+	public function test_offers_without_a_package_are_not_eligible(): void {
+		$stamp = time();
+		$next  = $stamp + HOUR_IN_SECONDS;
+		$this->stub_site_clock();
+		$this->stub_list_helpers(
+			array(
+				'plugin_auto_updates' => 'on',
+				'theme_auto_updates'  => 'on',
+			),
+			array(
+				'hello.php'           => (object) array(
+					'new_version' => '1.1',
+					'package'     => '',
+				),
+				'akismet/akismet.php' => (object) array(
+					'new_version' => '5.1',
+					'package'     => 'https://downloads.example.com/akismet.zip',
+				),
+			)
+		);
+		MonkeyFunctions\when( 'wp_get_scheduled_event' )->alias(
+			static function ( $hook ) use ( $next ) {
+				if ( 'wp_version_check' !== $hook ) {
+					return false;
+				}
+
+				return (object) array(
+					'timestamp' => $next,
+					'interval'  => DAY_IN_SECONDS,
+				);
+			}
+		);
+		MonkeyFunctions\when( 'wp_parse_url' )->justReturn( false );
+		MonkeyFunctions\when( 'wp_get_themes' )->justReturn(
+			array(
+				'chosen' => new class() {
+					/**
+					 * Theme header value.
+					 *
+					 * @param string $key Header key.
+					 * @return string
+					 */
+					public function get( $key ) {
+						return 'Version' === $key ? '1.0' : 'Chosen';
+					}
+				},
+				'other'  => new class() {
+					/**
+					 * Theme header value.
+					 *
+					 * @param string $key Header key.
+					 * @return string
+					 */
+					public function get( $key ) {
+						return 'Version' === $key ? '1.0' : 'Other';
+					}
+				},
+			)
+		);
+		MonkeyFunctions\when( 'get_site_transient' )->alias(
+			static function ( $key ) {
+				if ( 'update_plugins' === $key ) {
+					return (object) array(
+						'response' => array(
+							'hello.php'           => (object) array(
+								'new_version' => '1.1',
+								'package'     => '',
+							),
+							'akismet/akismet.php' => (object) array(
+								'new_version' => '5.1',
+								'package'     => 'https://downloads.example.com/akismet.zip',
+							),
+						),
+					);
+				}
+
+				if ( 'update_themes' === $key ) {
+					return (object) array(
+						'response' => array(
+							'chosen' => array(
+								'new_version' => '2.0',
+								'package'     => '',
+							),
+							'other'  => array(
+								'new_version' => '2.0',
+								'package'     => 'https://downloads.example.com/other.zip',
+							),
+						),
+					);
+				}
+
+				return false;
+			}
+		);
+
+		$list    = Upcoming::get_list();
+		$hello   = $this->row_by_id( $list, 'hello.php' );
+		$akismet = $this->row_by_id( $list, 'akismet/akismet.php' );
+		$chosen  = $this->row_by_id( $list, 'chosen' );
+		$other   = $this->row_by_id( $list, 'other' );
+
+		$this->assertSame( 2, $list['eligible'] );
+		$this->assertSame( 'no_package', $hello['Readiness'] );
+		$this->assertSame( 'No package available', $hello['Schedule'] );
+		$this->assertFalse( $hello['HasPackage'] );
+		$this->assertNull( $hello['InstallsAt'] );
+		$this->assertFalse( $hello['CanUpdate'] );
+		$this->assertSame( 'eligible', $akismet['Readiness'] );
+		$this->assertSame( $this->moment( $next ), $akismet['InstallsAt'] );
+		$this->assertTrue( $akismet['CanUpdate'] );
+		$this->assertSame( 'no_package', $chosen['Readiness'] );
+		$this->assertSame( 'No package available', $chosen['Schedule'] );
+		$this->assertFalse( $chosen['HasPackage'] );
+		$this->assertNull( $chosen['InstallsAt'] );
+		$this->assertFalse( $chosen['CanUpdate'] );
+		$this->assertSame( 'eligible', $other['Readiness'] );
+		$this->assertSame( $this->moment( $next ), $other['InstallsAt'] );
+		$this->assertTrue( $other['CanUpdate'] );
+	}
+
+	/**
+	 * No cron event leaves the next run empty, and a quiet log table has no last run.
+	 */
+	public function test_unscheduled_next_run_and_empty_last_run(): void {
+		$stamp = time();
+		$this->stub_site_clock();
+		$this->stub_list_helpers(
+			array(
+				'plugin_auto_updates' => 'on',
+				'delay_updates'       => 2,
+			),
+			null,
+			$this->hello_stamp( $stamp, '1.1' )
+		);
+
+		$list = Upcoming::get_list();
+
+		$this->assertNull( $list['next_run'] );
+		$this->assertSame( 0, $list['eligible'] );
+		$this->assertSame( 1, $list['waiting'] );
+		$this->assertNull( $list['last_run'] );
+		$this->assertSame( 'Not scheduled', $this->row_by_id( $list, 'akismet/akismet.php' )['Schedule'] );
 	}
 
 	/**
@@ -209,6 +719,7 @@ class UpcomingTest extends TestCase {
 		$this->stub_site_clock();
 		$this->stub_list_helpers(
 			array(
+				'plugin_auto_updates'              => 'on',
 				'plugin_auto_updates_patches_only' => 'on',
 				'delay_updates'                    => 1,
 			),
@@ -220,7 +731,7 @@ class UpcomingTest extends TestCase {
 		$row = $this->row_by_id( Upcoming::get_list(), 'hello.php' );
 
 		$this->assertSame(
-			gmdate( 'Y-m-d H:i', $stamp + DAY_IN_SECONDS ),
+			'Delayed until ' . gmdate( 'Y-m-d H:i', $stamp + DAY_IN_SECONDS ),
 			$row['Schedule']
 		);
 	}
@@ -234,6 +745,7 @@ class UpcomingTest extends TestCase {
 		MonkeyFunctions\when( 'wp_strip_all_tags' )->returnArg( 1 );
 		$this->stub_list_helpers(
 			array(
+				'plugin_auto_updates'              => 'on',
 				'plugin_auto_updates_patches_only' => 'on',
 				'upgrade_notice_keywords_enabled'  => true,
 				'delay_updates'                    => 1,
@@ -246,7 +758,7 @@ class UpcomingTest extends TestCase {
 		$row = $this->row_by_id( Upcoming::get_list(), 'hello.php' );
 
 		$this->assertSame(
-			gmdate( 'Y-m-d H:i', $stamp + DAY_IN_SECONDS ),
+			'Delayed until ' . gmdate( 'Y-m-d H:i', $stamp + DAY_IN_SECONDS ),
 			$row['Schedule']
 		);
 	}
@@ -268,11 +780,14 @@ class UpcomingTest extends TestCase {
 			$this->hello_plugin( '1.0.0' )
 		);
 
-		$row = $this->row_by_id( Upcoming::get_list(), 'hello.php' );
+		$list = Upcoming::get_list();
+		$row  = $this->row_by_id( $list, 'hello.php' );
 
 		$this->assertTrue( $row['Skipped'] );
 		$this->assertSame( 'skipped', $row['Status'] );
+		$this->assertSame( 'skipped', $row['Readiness'] );
 		$this->assertSame( 'Skipped', $row['Schedule'] );
+		$this->assertSame( 1, $list['skipped'] );
 	}
 
 	/**
@@ -292,9 +807,12 @@ class UpcomingTest extends TestCase {
 			$this->hello_plugin( '1.0.0' )
 		);
 
-		$row = $this->row_by_id( Upcoming::get_list(), 'hello.php' );
+		$list = Upcoming::get_list();
+		$row  = $this->row_by_id( $list, 'hello.php' );
 
+		$this->assertSame( 'patch_held', $row['Readiness'] );
 		$this->assertSame( 'Held by patch-only policy', $row['Schedule'] );
+		$this->assertSame( 1, $list['skipped'] );
 		$this->assertNotSame(
 			gmdate( 'Y-m-d H:i', $stamp + DAY_IN_SECONDS ),
 			$row['Schedule']
@@ -382,6 +900,75 @@ class UpcomingTest extends TestCase {
 	}
 
 	/**
+	 * Log queries return no rows.
+	 */
+	private function stub_quiet_logs(): void {
+		$wpdb = new class() {
+			/**
+			 * Table prefix.
+			 *
+			 * @var string
+			 */
+			public $base_prefix = 'wp_';
+
+			/**
+			 * Mock prepare.
+			 *
+			 * @param string $query Query.
+			 * @param mixed  ...$args Placeholder values. Unused.
+			 * @return string
+			 */
+			public function prepare( $query, ...$args ) {
+				unset( $args );
+
+				return $query;
+			}
+
+			/**
+			 * Mock get_var.
+			 *
+			 * @param string $query Query.
+			 * @return null
+			 */
+			public function get_var( $query ) {
+				unset( $query );
+
+				return null;
+			}
+
+			/**
+			 * Mock get_results.
+			 *
+			 * @param string $query Query.
+			 * @return array<int, array<string, mixed>>
+			 */
+			public function get_results( $query ) {
+				unset( $query );
+
+				return array();
+			}
+
+			/**
+			 * Mock get_row.
+			 *
+			 * Per-item delay lookups find no saved override.
+			 *
+			 * @param string $query  Query.
+			 * @param string $output Return format. Unused.
+			 * @return null
+			 */
+			public function get_row( $query, $output ) {
+				unset( $query, $output );
+
+				return null;
+			}
+		};
+
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Test mock.
+		$GLOBALS['wpdb'] = $wpdb;
+	}
+
+	/**
 	 * Stub the WordPress calls used while building upcoming rows.
 	 *
 	 * @param array<string, mixed>                      $options         Stored updatebee_options values.
@@ -407,6 +994,7 @@ class UpcomingTest extends TestCase {
 		MonkeyFunctions\when( 'wp_create_nonce' )->justReturn( 'nonce' );
 		MonkeyFunctions\when( 'current_user_can' )->justReturn( true );
 		MonkeyFunctions\when( 'wp_get_scheduled_event' )->justReturn( false );
+		$this->stub_quiet_logs();
 		MonkeyFunctions\when( 'wp_get_themes' )->justReturn( array() );
 		MonkeyFunctions\when( 'apply_filters' )->alias(
 			static function ( $hook, $value ) {
@@ -559,6 +1147,20 @@ class UpcomingTest extends TestCase {
 				'version' => $version,
 				'time'    => $stamp,
 			),
+		);
+	}
+
+	/**
+	 * Date, time, and unix time for one column assertion.
+	 *
+	 * @param int $timestamp Unix timestamp.
+	 * @return array{date: string, time: string, timestamp: int} Moment payload.
+	 */
+	private function moment( int $timestamp ): array {
+		return array(
+			'date'      => gmdate( 'Y-m-d', $timestamp ),
+			'time'      => gmdate( 'H:i', $timestamp ),
+			'timestamp' => $timestamp,
 		);
 	}
 

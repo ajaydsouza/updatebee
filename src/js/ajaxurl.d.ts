@@ -14,6 +14,7 @@ interface UpdateBeeUpcoming {
 	saveDelayNonce: string;
 	refreshNonce: string;
 	schedulesUrl: string;
+	logsUrl: string;
 	showSchedules: boolean;
 }
 
@@ -82,6 +83,8 @@ declare const updatebeeTools: UpdateBeeTools;
 interface UpdateBeeCommands {
 	forceUpdatesNonce: string;
 	refreshUpdatesNonce: string;
+	saveDelayNonce: string;
+	delayUpdates: number;
 	delayEnabled: boolean;
 	ignoreAutomaticUpdaterDisabled: boolean;
 }
@@ -152,6 +155,7 @@ interface UpdateBeeAdvanced {
 	adminBarShowAdmin: boolean;
 	adminBarShowFrontend: boolean;
 	hiddenFeatures: string[];
+	defaultScreen: string;
 	pluginName: string;
 	brandingLocked?: boolean;
 	brandingSaveNonce?: string;
