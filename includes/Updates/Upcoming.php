@@ -364,6 +364,10 @@ class Upcoming {
 			return self::schedule_result( 'patch_held', __( 'Held by patch-only policy', 'updatebee' ) );
 		}
 
+		if ( ! Functions::auto_updates_enabled( $id, $type ) ) {
+			return self::schedule_result( 'unscheduled', __( 'Not scheduled', 'updatebee' ) );
+		}
+
 		$run      = $next_run;
 		$eligible = Delay_Updates::get_instance()->eligible_timestamp( $type, $id );
 		if ( null !== $eligible && ( null === $run || $eligible > $run ) ) {

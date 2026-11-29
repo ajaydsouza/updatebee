@@ -142,7 +142,8 @@ class UpcomingTest extends TestCase {
 
 		$this->stub_list_helpers(
 			array(
-				'delay_updates' => 1,
+				'plugin_auto_updates' => 'on',
+				'delay_updates'       => 1,
 			),
 			null,
 			$stamps
@@ -153,7 +154,8 @@ class UpcomingTest extends TestCase {
 		Options::flush_cache();
 		$this->stub_list_helpers(
 			array(
-				'delay_updates' => 4,
+				'plugin_auto_updates' => 'on',
+				'delay_updates'       => 4,
 			),
 			null,
 			$stamps
@@ -183,7 +185,8 @@ class UpcomingTest extends TestCase {
 		$this->stub_site_clock();
 		$this->stub_list_helpers(
 			array(
-				'delay_updates' => 2,
+				'plugin_auto_updates' => 'on',
+				'delay_updates'       => 2,
 			),
 			null,
 			$this->hello_stamp( $stamp, '1.1' )
@@ -242,7 +245,8 @@ class UpcomingTest extends TestCase {
 		$this->stub_site_clock();
 		$this->stub_list_helpers(
 			array(
-				'delay_updates' => 2,
+				'plugin_auto_updates' => 'on',
+				'delay_updates'       => 2,
 			),
 			$this->hello_offer( '1.1' ),
 			$this->hello_stamp( $stamp, '1.1' ),
@@ -264,7 +268,8 @@ class UpcomingTest extends TestCase {
 			static function ( $key, $default_value = false ) use ( $stamp ) {
 				if ( 'updatebee_options' === $key ) {
 					return array(
-						'delay_updates' => 2,
+						'plugin_auto_updates' => 'on',
+						'delay_updates'       => 2,
 					);
 				}
 
@@ -339,7 +344,9 @@ class UpcomingTest extends TestCase {
 		MonkeyFunctions\when( 'get_site_option' )->alias(
 			static function ( $key, $default_value = false ) {
 				if ( 'updatebee_options' === $key ) {
-					return array();
+					return array(
+						'plugin_auto_updates' => 'on',
+					);
 				}
 
 				if ( 'updatebee_plugin_cron_schedule' === $key ) {
@@ -381,6 +388,155 @@ class UpcomingTest extends TestCase {
 	}
 
 	/**
+	 * Disabled automatic updates leave the row installable by hand and off the schedule.
+	 */
+	public function test_disabled_auto_updates_are_not_eligible(): void {
+		$stamp = time();
+		$next  = $stamp + HOUR_IN_SECONDS;
+		$this->stub_site_clock();
+		$this->stub_list_helpers(
+			array(
+				'plugin_auto_updates' => 'off',
+			),
+			$this->hello_offer( '1.1' ),
+			array(),
+			$this->hello_plugin( '1.0' )
+		);
+		MonkeyFunctions\when( 'wp_get_scheduled_event' )->alias(
+			static function ( $hook ) use ( $next ) {
+				if ( 'wp_version_check' !== $hook ) {
+					return false;
+				}
+
+				return (object) array(
+					'timestamp' => $next,
+					'interval'  => DAY_IN_SECONDS,
+				);
+			}
+		);
+
+		$list = Upcoming::get_list();
+		$row  = $this->row_by_id( $list, 'hello.php' );
+
+		$this->assertSame( 0, $list['eligible'] );
+		$this->assertSame( 'unscheduled', $row['Readiness'] );
+		$this->assertNull( $row['InstallsAt'] );
+		$this->assertTrue( $row['CanUpdate'] );
+	}
+
+	/**
+	 * Custom selections schedule only the chosen plugin or theme.
+	 */
+	public function test_custom_auto_update_selection_limits_eligibility(): void {
+		$stamp = time();
+		$next  = $stamp + HOUR_IN_SECONDS;
+		$this->stub_site_clock();
+		$this->stub_list_helpers(
+			array(
+				'plugin_auto_updates'        => 'on',
+				'plugin_auto_updates_custom' => 'on',
+				'auto_update_plugins'        => array( 'hello.php' ),
+				'theme_auto_updates'         => 'on',
+				'theme_auto_updates_custom'  => 'on',
+				'auto_update_themes'         => array( 'chosen' ),
+			)
+		);
+		MonkeyFunctions\when( 'wp_get_scheduled_event' )->alias(
+			static function ( $hook ) use ( $next ) {
+				if ( 'wp_version_check' !== $hook ) {
+					return false;
+				}
+
+				return (object) array(
+					'timestamp' => $next,
+					'interval'  => DAY_IN_SECONDS,
+				);
+			}
+		);
+		MonkeyFunctions\when( 'wp_parse_url' )->justReturn( false );
+		MonkeyFunctions\when( 'wp_get_themes' )->justReturn(
+			array(
+				'chosen' => new class() {
+					/**
+					 * Theme header value.
+					 *
+					 * @param string $key Header key.
+					 * @return string
+					 */
+					public function get( $key ) {
+						return 'Version' === $key ? '1.0' : 'Chosen';
+					}
+				},
+				'other'  => new class() {
+					/**
+					 * Theme header value.
+					 *
+					 * @param string $key Header key.
+					 * @return string
+					 */
+					public function get( $key ) {
+						return 'Version' === $key ? '1.0' : 'Other';
+					}
+				},
+			)
+		);
+		MonkeyFunctions\when( 'get_site_transient' )->alias(
+			static function ( $key ) {
+				if ( 'update_plugins' === $key ) {
+					return (object) array(
+						'response' => array(
+							'hello.php'           => (object) array(
+								'new_version' => '1.1',
+								'package'     => 'https://downloads.example.com/hello.zip',
+							),
+							'akismet/akismet.php' => (object) array(
+								'new_version' => '5.1',
+								'package'     => 'https://downloads.example.com/akismet.zip',
+							),
+						),
+					);
+				}
+
+				if ( 'update_themes' === $key ) {
+					return (object) array(
+						'response' => array(
+							'chosen' => array(
+								'new_version' => '2.0',
+								'package'     => 'https://downloads.example.com/chosen.zip',
+							),
+							'other'  => array(
+								'new_version' => '2.0',
+								'package'     => 'https://downloads.example.com/other.zip',
+							),
+						),
+					);
+				}
+
+				return false;
+			}
+		);
+
+		$list    = Upcoming::get_list();
+		$hello   = $this->row_by_id( $list, 'hello.php' );
+		$akismet = $this->row_by_id( $list, 'akismet/akismet.php' );
+		$chosen  = $this->row_by_id( $list, 'chosen' );
+		$other   = $this->row_by_id( $list, 'other' );
+
+		$this->assertSame( 'eligible', $hello['Readiness'] );
+		$this->assertSame( $this->moment( $next ), $hello['InstallsAt'] );
+		$this->assertTrue( $hello['CanUpdate'] );
+		$this->assertSame( 'unscheduled', $akismet['Readiness'] );
+		$this->assertNull( $akismet['InstallsAt'] );
+		$this->assertTrue( $akismet['CanUpdate'] );
+		$this->assertSame( 'eligible', $chosen['Readiness'] );
+		$this->assertSame( $this->moment( $next ), $chosen['InstallsAt'] );
+		$this->assertTrue( $chosen['CanUpdate'] );
+		$this->assertSame( 'unscheduled', $other['Readiness'] );
+		$this->assertNull( $other['InstallsAt'] );
+		$this->assertTrue( $other['CanUpdate'] );
+	}
+
+	/**
 	 * No cron event leaves the next run empty, and a quiet log table has no last run.
 	 */
 	public function test_unscheduled_next_run_and_empty_last_run(): void {
@@ -388,7 +544,8 @@ class UpcomingTest extends TestCase {
 		$this->stub_site_clock();
 		$this->stub_list_helpers(
 			array(
-				'delay_updates' => 2,
+				'plugin_auto_updates' => 'on',
+				'delay_updates'       => 2,
 			),
 			null,
 			$this->hello_stamp( $stamp, '1.1' )
@@ -439,6 +596,7 @@ class UpcomingTest extends TestCase {
 		$this->stub_site_clock();
 		$this->stub_list_helpers(
 			array(
+				'plugin_auto_updates'              => 'on',
 				'plugin_auto_updates_patches_only' => 'on',
 				'delay_updates'                    => 1,
 			),
@@ -464,6 +622,7 @@ class UpcomingTest extends TestCase {
 		MonkeyFunctions\when( 'wp_strip_all_tags' )->returnArg( 1 );
 		$this->stub_list_helpers(
 			array(
+				'plugin_auto_updates'              => 'on',
 				'plugin_auto_updates_patches_only' => 'on',
 				'upgrade_notice_keywords_enabled'  => true,
 				'delay_updates'                    => 1,

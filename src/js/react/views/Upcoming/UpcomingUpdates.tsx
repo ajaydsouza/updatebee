@@ -578,9 +578,6 @@ const UpcomingUpdates = () => {
 			} )
 			.finally( () => {
 				setIsLoading( false );
-				if ( version !== saveVersionRef.current ) {
-					setIsError( false );
-				}
 			} );
 	}, [ applyPayload ] );
 
