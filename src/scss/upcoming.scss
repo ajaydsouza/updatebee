@@ -29,18 +29,24 @@
 .updatebee-upcoming-summary {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 16px;
+	grid-template-rows: auto minmax(0, 1fr) auto;
+	column-gap: 16px;
 }
 
 .updatebee-upcoming-summary-card {
-	display: flex;
-	flex-direction: column;
+	display: grid;
+	grid-template-rows: subgrid;
+	grid-row: span 3;
 	min-width: 0;
 	padding: 16px 20px 12px;
 	background: #fff;
 	border: 1px solid #dcdcde;
 	border-radius: 4px;
 	box-shadow: 0 1px 1px rgba(0, 0, 0, 0.04);
+}
+
+.updatebee-upcoming-summary-body {
+	min-width: 0;
 }
 
 .updatebee-upcoming-summary-label {
@@ -71,7 +77,9 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: 12px;
-	margin-top: auto;
+	align-self: start;
+	width: 100%;
+	margin-top: 0;
 	padding-top: 16px;
 	border-top: 1px solid #f0f0f1;
 }
@@ -237,6 +245,18 @@
 
 	.updatebee-upcoming-summary {
 		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: none;
+		row-gap: 16px;
+	}
+
+	.updatebee-upcoming-summary-card {
+		display: flex;
+		flex-direction: column;
+		grid-row: auto;
+	}
+
+	.updatebee-upcoming-summary-footer {
+		margin-top: auto;
 	}
 }
 

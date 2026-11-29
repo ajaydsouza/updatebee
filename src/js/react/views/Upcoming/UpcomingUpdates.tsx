@@ -934,20 +934,22 @@ const UpcomingUpdates = () => {
 					<p className="updatebee-upcoming-summary-label">
 						{ __( 'Next scheduled run', 'updatebee' ) }
 					</p>
-					{ nextRun ? (
-						<>
+					<div className="updatebee-upcoming-summary-body">
+						{ nextRun ? (
+							<>
+								<p className="updatebee-upcoming-summary-date">
+									{ nextRun.date }
+								</p>
+								<p className="updatebee-upcoming-summary-time">
+									{ nextRun.time }
+								</p>
+							</>
+						) : (
 							<p className="updatebee-upcoming-summary-date">
-								{ nextRun.date }
+								{ __( 'Not scheduled', 'updatebee' ) }
 							</p>
-							<p className="updatebee-upcoming-summary-time">
-								{ nextRun.time }
-							</p>
-						</>
-					) : (
-						<p className="updatebee-upcoming-summary-date">
-							{ __( 'Not scheduled', 'updatebee' ) }
-						</p>
-					) }
+						) }
+					</div>
 					<div className="updatebee-upcoming-summary-footer">
 						<p className="updatebee-upcoming-summary-meta updatebee-upcoming-summary-counts">
 							<button
@@ -1046,22 +1048,24 @@ const UpcomingUpdates = () => {
 					<p className="updatebee-upcoming-summary-label">
 						{ __( 'Last update run', 'updatebee' ) }
 					</p>
-					{ lastRun ? (
-						<>
-							<p className="updatebee-upcoming-summary-date">
-								{ lastRun.date }
-							</p>
-							{ '' !== lastRun.time && (
-								<p className="updatebee-upcoming-summary-time">
-									{ lastRun.time }
+					<div className="updatebee-upcoming-summary-body">
+						{ lastRun ? (
+							<>
+								<p className="updatebee-upcoming-summary-date">
+									{ lastRun.date }
 								</p>
-							) }
-						</>
-					) : (
-						<p className="updatebee-upcoming-summary-date">
-							{ __( 'No update runs yet', 'updatebee' ) }
-						</p>
-					) }
+								{ '' !== lastRun.time && (
+									<p className="updatebee-upcoming-summary-time">
+										{ lastRun.time }
+									</p>
+								) }
+							</>
+						) : (
+							<p className="updatebee-upcoming-summary-date">
+								{ __( 'No update runs yet', 'updatebee' ) }
+							</p>
+						) }
+					</div>
 					{ lastRun && (
 						<div className="updatebee-upcoming-summary-footer">
 							<p className="updatebee-upcoming-summary-meta">
