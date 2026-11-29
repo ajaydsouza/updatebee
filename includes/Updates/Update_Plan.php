@@ -161,12 +161,17 @@ class Update_Plan {
 			return self::result( 'skip', 'not_scheduled', 'unscheduled', __( 'Not scheduled', 'updatebee' ) );
 		}
 
-		$install_at = self::next_allowed_weekday( $next_run, self::scheduled_install_interval(), $type );
+		$anchor = self::recorded_run_timestamp();
+		if ( null === $anchor ) {
+			$anchor = $next_run;
+		}
+		$install_at = self::next_allowed_weekday( $anchor, self::scheduled_install_interval(), $type );
 		if ( null === $install_at ) {
 			return self::result( 'skip', 'not_scheduled', 'unscheduled', __( 'Not scheduled', 'updatebee' ) );
 		}
 
-		if ( $install_at !== $next_run ) {
+		$now = time();
+		if ( ! ( $install_at <= $now && $next_run <= $now ) && $install_at !== $next_run ) {
 			return self::result(
 				'wait',
 				'weekday',

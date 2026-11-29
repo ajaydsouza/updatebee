@@ -184,13 +184,18 @@ class UpcomingTest extends TestCase {
 		$stamp = time();
 		$next  = $stamp + HOUR_IN_SECONDS;
 		$this->stub_site_clock();
+		$stamps                        = $this->hello_stamp( $stamp, '1.1' );
+		$stamps['akismet/akismet.php'] = array(
+			'version' => '5.1',
+			'time'    => $stamp - ( 3 * DAY_IN_SECONDS ),
+		);
 		$this->stub_list_helpers(
 			array(
 				'plugin_auto_updates' => 'on',
 				'delay_updates'       => 2,
 			),
 			null,
-			$this->hello_stamp( $stamp, '1.1' )
+			$stamps
 		);
 		$interval = 12 * HOUR_IN_SECONDS;
 		MonkeyFunctions\when( 'wp_get_scheduled_event' )->alias(
@@ -697,9 +702,12 @@ class UpcomingTest extends TestCase {
 
 		$this->assertNull( $list['next_run'] );
 		$this->assertSame( 0, $list['eligible'] );
-		$this->assertSame( 1, $list['waiting'] );
+		$this->assertSame( 2, $list['waiting'] );
 		$this->assertNull( $list['last_run'] );
-		$this->assertSame( 'Not scheduled', $this->row_by_id( $list, 'akismet/akismet.php' )['Schedule'] );
+		$this->assertSame(
+			'Delayed until ' . gmdate( 'Y-m-d H:i', $stamp + ( 2 * DAY_IN_SECONDS ) ),
+			$this->row_by_id( $list, 'akismet/akismet.php' )['Schedule']
+		);
 	}
 
 	/**

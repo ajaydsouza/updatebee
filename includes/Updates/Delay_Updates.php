@@ -378,6 +378,9 @@ class Delay_Updates {
 	/**
 	 * Unix time when a delayed item becomes eligible, if that time is still ahead.
 	 *
+	 * A missing stamp is projected from now and is not saved. Zero delay and an
+	 * expired stamp are already eligible.
+	 *
 	 * @param string $type plugin or theme.
 	 * @param string $id   Plugin file or theme stylesheet.
 	 * @return int|null Eligible timestamp, or null when the item is not waiting.
@@ -397,7 +400,7 @@ class Delay_Updates {
 		$option = 'plugin' === $type ? self::PLUGIN_OPTION : self::THEME_OPTION;
 		$stamps = $this->get_stamps( $option );
 		if ( ! isset( $stamps[ $id ]['time'] ) ) {
-			return null;
+			return time() + ( $delay * DAY_IN_SECONDS );
 		}
 
 		$eligible = (int) $stamps[ $id ]['time'] + ( $delay * DAY_IN_SECONDS );

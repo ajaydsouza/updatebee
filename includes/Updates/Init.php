@@ -12,6 +12,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+use UpdateBee\Abilities\Manual_Run;
 use UpdateBee\Abilities\Receipt;
 use UpdateBee\Functions;
 use UpdateBee\Logs;
@@ -180,6 +181,13 @@ class Init {
 	 */
 	public static function run_auto_updates( bool $skip_delay = false, ?string $batch_id = null ): array {
 		if ( is_string( $batch_id ) && wp_is_uuid( $batch_id, 4 ) ) {
+			if ( is_array( Manual_Run::stored_record( $batch_id ) ) ) {
+				return array(
+					'status'  => 'running',
+					'results' => array(),
+				);
+			}
+
 			$prior = Run_Record::stored( $batch_id );
 			if ( is_array( $prior ) ) {
 				return Run_Record::outcome( $prior, $batch_id );
@@ -226,10 +234,13 @@ class Init {
 		wp_cache_delete( 'auto_updater.lock', 'options' );
 		$run_id  = '';
 		$started = false;
+		$failed  = null;
 		try {
 			// This calls the function directly, so the wp_maybe_auto_update action never fires.
 			$run_id = Logs::begin_batch( 'automatic', $batch_id );
-			if ( null === $claimed ) {
+			if ( null === $claimed && is_array( Manual_Run::stored_record( $run_id ) ) ) {
+				$started = false;
+			} elseif ( null === $claimed ) {
 				if ( ! Run_Record::claim( $run_id ) ) {
 					$started = false;
 				} else {
@@ -240,7 +251,11 @@ class Init {
 				$started = true;
 			}
 			if ( $started ) {
-				wp_maybe_auto_update();
+				try {
+					wp_maybe_auto_update();
+				} catch ( \Throwable $thrown ) {
+					$failed = $thrown;
+				}
 			}
 		} finally {
 			Logs::end_batch( 'automatic' );
@@ -260,13 +275,53 @@ class Init {
 		$reported = self::reported_updates( $results );
 		$rows     = Table_Logs::get_logs_by_batch_id( $run_id );
 		$receipt  = Receipt::from_log_rows( $run_id, $rows, ! $reported );
-		Run_Record::complete( $run_id, $receipt, $results );
+		$status   = null === $failed ? 'completed' : 'failed';
+		if ( 'failed' === $status ) {
+			$receipt['status'] = 'failed';
+		}
+
+		return self::publish_run( $run_id, $status, $receipt, $results );
+	}
+
+	/**
+	 * Store a finished automatic run and return its outcome.
+	 *
+	 * A failed write does not report completion. The receipt stays on the running
+	 * claim so a replay of this id can save it without installing again.
+	 *
+	 * @param string               $run_id  Run id.
+	 * @param string               $status  completed or failed.
+	 * @param array<string, mixed> $receipt Receipt for that status.
+	 * @param array<string, mixed> $results Updater results, including partial work.
+	 * @return array{status: string, results: array<string, mixed>, run_id?: string, items?: array<int, mixed>} Outcome.
+	 */
+	private static function publish_run( string $run_id, string $status, array $receipt, array $results ): array {
+		$saved = 'failed' === $status
+			? Run_Record::fail( $run_id, $receipt, $results )
+			: Run_Record::complete( $run_id, $receipt, $results );
+		if ( $saved ) {
+			$stored = Run_Record::stored( $run_id );
+
+			return is_array( $stored ) ? Run_Record::outcome( $stored, $run_id ) : array(
+				'status'  => $status,
+				'results' => $results,
+				'run_id'  => $run_id,
+				'items'   => isset( $receipt['items'] ) && is_array( $receipt['items'] ) ? $receipt['items'] : array(),
+			);
+		}
+
+		$stored = Run_Record::stored( $run_id );
+		if ( is_array( $stored ) && in_array( $stored['status'] ?? '', array( 'completed', 'failed' ), true ) ) {
+			return Run_Record::outcome( $stored, $run_id );
+		}
+
+		Run_Record::keep( $run_id, $receipt, $results, $status );
 
 		return array(
-			'status'  => 'completed',
+			'status'  => 'running',
 			'results' => $results,
 			'run_id'  => $run_id,
-			'items'   => $receipt['items'],
+			'items'   => isset( $receipt['items'] ) && is_array( $receipt['items'] ) ? $receipt['items'] : array(),
 		);
 	}
 

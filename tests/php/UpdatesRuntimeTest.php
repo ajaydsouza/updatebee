@@ -869,17 +869,26 @@ class UpdatesRuntimeTest extends TestCase {
 	 */
 	public function test_run_auto_updates_runs_once_when_lock_is_missing(): void {
 		$filters = array();
+		$updates = 0;
 		$this->stub_force_update_hooks( $filters );
-		MonkeyFunctions\when( 'get_option' )->justReturn( false );
-		MonkeyFunctions\when( 'add_option' )->justReturn( true );
+		unset( $GLOBALS['wpdb'] );
+		$this->stub_run_option_store( false );
 		MonkeyFunctions\expect( 'delete_option' )->never();
 		MonkeyFunctions\expect( 'wp_cache_delete' )->once()->with( 'auto_updater.lock', 'options' );
-		MonkeyFunctions\expect( 'wp_maybe_auto_update' )->once();
+		MonkeyFunctions\when( 'wp_maybe_auto_update' )->alias(
+			static function () use ( &$updates ) {
+				++$updates;
+			}
+		);
 
 		$outcome = Init::run_auto_updates();
+		$replay  = Init::run_auto_updates( false, $outcome['run_id'] );
 
 		$this->assertSame( 'completed', $outcome['status'] );
 		$this->assertSame( array(), $outcome['results'] );
+		$this->assertSame( 'no_changes', $outcome['items'][0]['outcome'] );
+		$this->assertSame( $outcome, $replay );
+		$this->assertSame( 1, $updates );
 		$this->assertNotContains( 'updraftplus_boot_backup', $filters );
 	}
 
@@ -890,13 +899,8 @@ class UpdatesRuntimeTest extends TestCase {
 		$filters = array();
 		$calls   = array();
 		$this->stub_force_update_hooks( $filters );
-		MonkeyFunctions\when( 'add_option' )->justReturn( true );
-		MonkeyFunctions\when( 'get_option' )->alias(
-			static function ( $option ) use ( &$calls ) {
-				$calls[] = 'get_option';
-				return 'auto_updater.lock' === $option ? time() - HOUR_IN_SECONDS - 1 : false;
-			}
-		);
+		unset( $GLOBALS['wpdb'] );
+		$this->stub_run_option_store( time() - HOUR_IN_SECONDS - 1, $calls );
 		MonkeyFunctions\when( 'wp_cache_delete' )->alias(
 			static function ( $key, $group = '' ) use ( &$calls ) {
 				$calls[] = array( $key, $group );
@@ -911,19 +915,26 @@ class UpdatesRuntimeTest extends TestCase {
 		MonkeyFunctions\expect( 'delete_option' )->never();
 
 		$outcome = Init::run_auto_updates();
+		$during  = $calls;
+		$replay  = Init::run_auto_updates( false, $outcome['run_id'] );
 
 		$this->assertSame( 'completed', $outcome['status'] );
 		$this->assertSame( array(), $outcome['results'] );
+		$this->assertSame( $outcome, $replay );
 		$this->assertNotContains( 'updraftplus_boot_backup', $filters );
 		$this->assertSame(
 			array(
 				'get_option',
 				array( 'auto_updater.lock', 'options' ),
 				array( 'auto_updater.lock', 'options' ),
+				'get_option',
+				'get_option',
 				'wp_maybe_auto_update',
 				'get_option',
+				'get_option',
+				'get_option',
 			),
-			$calls
+			$during
 		);
 	}
 
@@ -946,6 +957,44 @@ class UpdatesRuntimeTest extends TestCase {
 				'message' => 'Update already running.',
 			),
 			Actions::run_auto_updates()
+		);
+	}
+
+	/**
+	 * Store run options in memory so a completed claim can be replayed.
+	 *
+	 * @param int|false              $lock  Updater lock timestamp, or false when none is stored.
+	 * @param array<int, mixed>|null $calls Optional call log for get_option.
+	 */
+	private function stub_run_option_store( $lock, ?array &$calls = null ): void {
+		$options = array();
+		MonkeyFunctions\when( 'get_option' )->alias(
+			static function ( $option, $fallback = false ) use ( &$options, $lock, &$calls ) {
+				if ( null !== $calls ) {
+					$calls[] = 'get_option';
+				}
+				if ( 'auto_updater.lock' === $option ) {
+					return $lock;
+				}
+
+				return $options[ $option ] ?? $fallback;
+			}
+		);
+		MonkeyFunctions\when( 'add_option' )->alias(
+			static function ( $option, $value = '' ) use ( &$options ) {
+				if ( array_key_exists( $option, $options ) ) {
+					return false;
+				}
+
+				$options[ $option ] = $value;
+				return true;
+			}
+		);
+		MonkeyFunctions\when( 'update_option' )->alias(
+			static function ( $option, $value ) use ( &$options ) {
+				$options[ $option ] = $value;
+				return true;
+			}
 		);
 	}
 

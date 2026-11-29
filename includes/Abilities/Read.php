@@ -382,8 +382,9 @@ class Read {
 				return Receipt::running( $run_id );
 			}
 
-			if ( 'completed' === ( $automatic['status'] ?? '' ) && is_array( $automatic['receipt'] ?? null ) ) {
-				$receipt = $automatic['receipt'];
+			if ( in_array( $automatic['status'] ?? '', array( 'completed', 'failed' ), true ) && is_array( $automatic['receipt'] ?? null ) ) {
+				$receipt           = $automatic['receipt'];
+				$receipt['status'] = 'failed' === ( $automatic['status'] ?? '' ) ? 'failed' : ( $receipt['status'] ?? 'completed' );
 				unset( $receipt['replayed'] );
 				return $receipt;
 			}

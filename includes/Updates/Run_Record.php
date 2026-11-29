@@ -47,20 +47,33 @@ class Run_Record {
 	/**
 	 * Claim a new run id.
 	 *
-	 * The first claim uses add_option(). A lost race leaves the earlier record in place.
+	 * The insert does not update a row that already exists. A lost race returns
+	 * false so the caller can read the record that won.
 	 *
 	 * @param string $run_id Version 4 UUID.
 	 * @return bool True when this call owns the claim.
 	 */
 	public static function claim( string $run_id ): bool {
+		if ( ! wp_is_uuid( $run_id, 4 ) ) {
+			return false;
+		}
+
 		$record = array(
 			'status'     => 'running',
 			'updated_at' => time(),
 			'receipt'    => null,
 			'results'    => array(),
 		);
+		$name   = self::name( $run_id );
+		if ( self::insert_new( $name, $record ) ) {
+			return true;
+		}
 
-		return false !== add_option( self::name( $run_id ), $record, '', false );
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $name, 'options' );
+		}
+
+		return false;
 	}
 
 	/**
@@ -72,18 +85,46 @@ class Run_Record {
 	 * @return bool True when the completed record is stored.
 	 */
 	public static function complete( string $run_id, array $receipt, array $results ): bool {
+		return self::finish( $run_id, 'completed', $receipt, $results );
+	}
+
+	/**
+	 * Store a terminal failure for the claim this request owns.
+	 *
+	 * Installations that already finished stay in the receipt and results.
+	 *
+	 * @param string               $run_id  Version 4 UUID.
+	 * @param array<string, mixed> $receipt Failure receipt.
+	 * @param array<string, mixed> $results Updater results captured before the failure.
+	 * @return bool True when the failed record is stored.
+	 */
+	public static function fail( string $run_id, array $receipt, array $results ): bool {
+		return self::finish( $run_id, 'failed', $receipt, $results );
+	}
+
+	/**
+	 * Keep a finished receipt on the running claim when the terminal write lost.
+	 *
+	 * A later replay can store the terminal record without installing again.
+	 *
+	 * @param string               $run_id    Version 4 UUID.
+	 * @param array<string, mixed> $receipt   Receipt to save later.
+	 * @param array<string, mixed> $results   Updater results to save later.
+	 * @param string               $finish_as completed or failed.
+	 * @return bool True when the running record now holds that receipt.
+	 */
+	public static function keep( string $run_id, array $receipt, array $results, string $finish_as ): bool {
 		$name    = self::name( $run_id );
 		$current = get_option( $name, false );
 		if ( ! is_array( $current ) || 'running' !== ( $current['status'] ?? '' ) ) {
 			return false;
 		}
 
-		$next = array(
-			'status'     => 'completed',
-			'updated_at' => time(),
-			'receipt'    => $receipt,
-			'results'    => $results,
-		);
+		$next               = $current;
+		$next['receipt']    = $receipt;
+		$next['results']    = $results;
+		$next['finish_as']  = 'failed' === $finish_as ? 'failed' : 'completed';
+		$next['updated_at'] = time();
 
 		if ( self::swap( $name, $current, $next ) ) {
 			return true;
@@ -95,21 +136,45 @@ class Run_Record {
 	/**
 	 * Replay shape for a stored run.
 	 *
-	 * A record that is not completed is still running, so the caller does not
-	 * start another pass on this id.
+	 * A completed or failed record is returned as stored. A running record that
+	 * already holds a receipt is finished in place, without another install.
+	 * Any other record is still running, so the caller does not start another pass.
 	 *
 	 * @param array<string, mixed> $record Stored record.
 	 * @param string               $run_id Run id.
 	 * @return array{status: string, results: array<string, mixed>, run_id?: string, items?: array<int, mixed>} Outcome.
 	 */
 	public static function outcome( array $record, string $run_id ): array {
-		if ( 'completed' === ( $record['status'] ?? '' ) ) {
+		$status = isset( $record['status'] ) ? (string) $record['status'] : '';
+		if ( 'running' === $status && is_array( $record['receipt'] ?? null ) ) {
+			$receipt   = $record['receipt'];
+			$results   = isset( $record['results'] ) && is_array( $record['results'] ) ? $record['results'] : array();
+			$finish_as = ( isset( $record['finish_as'] ) && 'failed' === $record['finish_as'] ) ? 'failed' : 'completed';
+			if ( self::finish( $run_id, $finish_as, $receipt, $results ) ) {
+				$stored = self::stored( $run_id );
+				if ( is_array( $stored ) ) {
+					$record = $stored;
+					$status = isset( $record['status'] ) ? (string) $record['status'] : '';
+				}
+			} else {
+				$items = isset( $receipt['items'] ) && is_array( $receipt['items'] ) ? $receipt['items'] : array();
+
+				return array(
+					'status'  => 'running',
+					'results' => $results,
+					'run_id'  => $run_id,
+					'items'   => $items,
+				);
+			}
+		}
+
+		if ( 'completed' === $status || 'failed' === $status ) {
 			$receipt = is_array( $record['receipt'] ?? null ) ? $record['receipt'] : array();
 			$items   = isset( $receipt['items'] ) && is_array( $receipt['items'] ) ? $receipt['items'] : array();
 			$results = isset( $record['results'] ) && is_array( $record['results'] ) ? $record['results'] : array();
 
 			return array(
-				'status'  => 'completed',
+				'status'  => $status,
 				'results' => $results,
 				'run_id'  => $run_id,
 				'items'   => $items,
@@ -181,6 +246,80 @@ class Run_Record {
 	 */
 	public static function matches( $stored, array $record ): bool {
 		return is_array( $stored ) && maybe_serialize( $stored ) === maybe_serialize( $record );
+	}
+
+	/**
+	 * Replace a running claim with a terminal record.
+	 *
+	 * @param string               $run_id  Version 4 UUID.
+	 * @param string               $status  completed or failed.
+	 * @param array<string, mixed> $receipt Receipt for that status.
+	 * @param array<string, mixed> $results Updater results.
+	 * @return bool True when the terminal record is stored.
+	 */
+	private static function finish( string $run_id, string $status, array $receipt, array $results ): bool {
+		if ( 'completed' !== $status && 'failed' !== $status ) {
+			return false;
+		}
+
+		$name    = self::name( $run_id );
+		$current = get_option( $name, false );
+		if ( ! is_array( $current ) || 'running' !== ( $current['status'] ?? '' ) ) {
+			return false;
+		}
+
+		$next = array(
+			'status'     => $status,
+			'updated_at' => time(),
+			'receipt'    => $receipt,
+			'results'    => $results,
+		);
+
+		if ( self::swap( $name, $current, $next ) ) {
+			return true;
+		}
+
+		return self::matches( get_option( $name, false ), $next );
+	}
+
+	/**
+	 * Insert a claim row without changing an existing one.
+	 *
+	 * @param string               $name   Option name.
+	 * @param array<string, mixed> $record Running record.
+	 * @return bool True when this call inserted the row and the stored value is that record.
+	 */
+	private static function insert_new( string $name, array $record ): bool {
+		global $wpdb;
+
+		if ( $wpdb instanceof \wpdb && '' !== $wpdb->options ) {
+			$table = \esc_sql( $wpdb->options );
+			// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is escaped. Duplicate keys fail the insert.
+			$inserted = $wpdb->query(
+				$wpdb->prepare(
+					"INSERT INTO `{$table}` (`option_name`, `option_value`, `autoload`) VALUES (%s, %s, %s)",
+					$name,
+					maybe_serialize( $record ),
+					'off'
+				)
+			);
+			// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			if ( 1 !== (int) $inserted ) {
+				return false;
+			}
+
+			if ( function_exists( 'wp_cache_delete' ) ) {
+				wp_cache_delete( $name, 'options' );
+			}
+
+			return self::matches( get_option( $name, false ), $record );
+		}
+
+		if ( false === add_option( $name, $record, '', false ) ) {
+			return false;
+		}
+
+		return self::matches( get_option( $name, false ), $record );
 	}
 
 	/**

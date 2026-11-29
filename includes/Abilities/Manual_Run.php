@@ -87,6 +87,10 @@ class Manual_Run {
 		$name       = self::option_name( $request_id );
 		$existing   = self::read_record( $name );
 
+		if ( null !== Run_Record::stored( $request_id ) ) {
+			return self::conflict();
+		}
+
 		if ( null !== $existing ) {
 			if ( self::identity_differs( $existing, $type, $id, $version ) ) {
 				return self::conflict();
@@ -155,7 +159,7 @@ class Manual_Run {
 		}
 
 		$claimed = self::claim( $name, null !== $existing, $existing, $type, $id, $version );
-		if ( ! is_array( $claimed ) ) {
+		if ( ! self::owns_claim( $claimed ) ) {
 			return $claimed;
 		}
 
@@ -436,10 +440,10 @@ class Manual_Run {
 			$upgrader = new \Plugin_Upgrader( $skin );
 		}
 
-		$item = $offer['item'] ?? null;
+		$item = self::pinned_item( $type, $offer );
 		$hook = 'theme' === $type ? 'site_transient_update_themes' : 'site_transient_update_plugins';
 		$pin  = static function ( $updates ) use ( $id, $item ) {
-			if ( ! is_object( $item ) && ! is_array( $item ) ) {
+			if ( null === $item ) {
 				return $updates;
 			}
 			if ( ! is_object( $updates ) ) {
@@ -534,7 +538,24 @@ class Manual_Run {
 			return $saved;
 		}
 
+		$stored = get_option( $name, false );
+		if ( is_array( $expected ) && Run_Record::matches( $stored, $expected ) ) {
+			return new \WP_Error( 'updatebee_run_not_stored', __( 'The update result could not be saved.', 'updatebee' ) );
+		}
+
 		return self::respond_to_existing( $name, $type, $id, $version );
+	}
+
+	/**
+	 * Whether claim() returned the running record this request just acquired.
+	 *
+	 * A replay of an existing completion is also an array. That result is not a claim.
+	 *
+	 * @param mixed $claimed Claim return value.
+	 * @return bool True when this request owns a running claim.
+	 */
+	private static function owns_claim( $claimed ): bool {
+		return is_array( $claimed ) && self::RECORD_RUNNING === ( $claimed['status'] ?? '' ) && array_key_exists( 'type', $claimed );
 	}
 
 	/**
@@ -866,7 +887,7 @@ class Manual_Run {
 	 *
 	 * @param string $type plugin or theme.
 	 * @param string $id   Plugin basename or theme stylesheet.
-	 * @return array{version: string, package: string, has_package: bool, item: object|array<string, mixed>}|null Offer, or null when none is stored.
+	 * @return array{version: string, package: string, has_package: bool, item: array<string, mixed>}|null Offer, or null when none is stored.
 	 */
 	private static function offer( string $type, string $id ): ?array {
 		$transient = 'theme' === $type ? 'update_themes' : 'update_plugins';
@@ -895,8 +916,64 @@ class Manual_Run {
 			'version'     => $version,
 			'package'     => $package,
 			'has_package' => '' !== $package,
-			'item'        => $item,
+			'item'        => self::snapshot_item( $item ),
 		);
+	}
+
+	/**
+	 * Copy offer fields so a later provider change cannot alter this request.
+	 *
+	 * @param mixed $item Live plugin object or theme array.
+	 * @return array<string, mixed> Independent field list.
+	 */
+	private static function snapshot_item( $item ): array {
+		if ( is_object( $item ) ) {
+			$item = get_object_vars( $item );
+		}
+		if ( ! is_array( $item ) ) {
+			return array();
+		}
+
+		$copy = array();
+		foreach ( $item as $key => $value ) {
+			if ( ! is_string( $key ) ) {
+				continue;
+			}
+			if ( is_array( $value ) ) {
+				$copy[ $key ] = self::snapshot_item( $value );
+				continue;
+			}
+			if ( is_scalar( $value ) || null === $value ) {
+				$copy[ $key ] = $value;
+			}
+		}
+
+		return $copy;
+	}
+
+	/**
+	 * Upgrader entry built from the captured offer.
+	 *
+	 * Plugins receive an object and themes receive an array. Package and
+	 * compatibility fields come from the snapshot, not the live provider value.
+	 *
+	 * @param string               $type  plugin or theme.
+	 * @param array<string, mixed> $offer Offer captured during the decision.
+	 * @return object|array<string, mixed>|null Item for the upgrader, or null when the offer has no package.
+	 */
+	private static function pinned_item( string $type, array $offer ) {
+		$fields                = isset( $offer['item'] ) && is_array( $offer['item'] ) ? $offer['item'] : array();
+		$fields['new_version'] = isset( $offer['version'] ) && is_string( $offer['version'] ) ? $offer['version'] : '';
+		$fields['package']     = isset( $offer['package'] ) && is_string( $offer['package'] ) ? $offer['package'] : '';
+		if ( '' === $fields['package'] ) {
+			return null;
+		}
+
+		if ( 'theme' === $type ) {
+			return $fields;
+		}
+
+		return (object) $fields;
 	}
 
 	/**

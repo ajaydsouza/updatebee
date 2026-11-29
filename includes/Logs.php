@@ -14,8 +14,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+use UpdateBee\Abilities\Receipt;
 use UpdateBee\Tables\Table_Logs;
 use UpdateBee\Updates\Fatal_Detection;
+use UpdateBee\Updates\Run_Record;
 use UpdateBee\Updates\Upgrade_Notice_Keywords;
 
 /**
@@ -362,8 +364,37 @@ class Logs {
 			return;
 		}
 
+		$run_id                            = is_string( self::$batch_id ) ? self::$batch_id : '';
 		self::$automatic_action_owns_batch = false;
 		self::end_batch( 'automatic' );
+		self::store_finished_automatic_run( $run_id );
+	}
+
+	/**
+	 * Persist the receipt for an automatic batch this action closed.
+	 *
+	 * Log rows from that batch are the receipt. A batch that is still open is
+	 * not stored here, so a lookup during the run stays running.
+	 *
+	 * @param string $run_id Batch id.
+	 */
+	private static function store_finished_automatic_run( string $run_id ): void {
+		if ( ! wp_is_uuid( $run_id, 4 ) ) {
+			return;
+		}
+
+		$rows    = Table_Logs::get_logs_by_batch_id( $run_id );
+		$receipt = Receipt::from_log_rows( $run_id, $rows, true );
+		if ( is_array( Run_Record::stored( $run_id ) ) ) {
+			Run_Record::complete( $run_id, $receipt, array() );
+			return;
+		}
+
+		if ( ! Run_Record::claim( $run_id ) ) {
+			return;
+		}
+
+		Run_Record::complete( $run_id, $receipt, array() );
 	}
 
 	/**
