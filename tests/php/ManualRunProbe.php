@@ -69,6 +69,13 @@ class ManualRunProbe {
 	public static $log_rows = array();
 
 	/**
+	 * Callback invoked at the start of a stubbed bulk upgrade.
+	 *
+	 * @var callable|null
+	 */
+	public static $during_upgrade = null;
+
+	/**
 	 * Clear recorded upgrades and versions.
 	 */
 	public static function reset(): void {
@@ -80,5 +87,6 @@ class ManualRunProbe {
 		self::$theme_upgrades  = array();
 		self::$batch_id        = '';
 		self::$log_rows        = array();
+		self::$during_upgrade  = null;
 	}
 }

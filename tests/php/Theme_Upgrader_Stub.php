@@ -32,6 +32,7 @@ if ( ! class_exists( 'Theme_Upgrader' ) ) {
 			$batch                                     = \UpdateBee\Logs::current_batch_id();
 			\UpdateBee\Tests\ManualRunProbe::$batch_id = is_string( $batch ) ? $batch : '';
 			if ( '' !== \UpdateBee\Tests\ManualRunProbe::$batch_id ) {
+				\UpdateBee\Logs::remember_written_log_id( 42 );
 				\UpdateBee\Tests\ManualRunProbe::$log_rows[ \UpdateBee\Tests\ManualRunProbe::$batch_id ][] = array(
 					'id'            => 42,
 					'slug'          => $stylesheet,

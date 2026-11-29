@@ -21,6 +21,7 @@ use UpdateBee\Updates\Version_Controlled;
 require_once __DIR__ . '/WP_Ajax_Upgrader_Skin_Stub.php';
 require_once __DIR__ . '/Plugin_Upgrader_Stub.php';
 require_once __DIR__ . '/Theme_Upgrader_Stub.php';
+require_once __DIR__ . '/WP_Upgrader_Lock_Stub.php';
 
 /**
  * Abilities API test case.
@@ -825,6 +826,16 @@ class AbilitiesTest extends TestCase {
 		$this->stub_manual_install();
 		ManualRunProbe::$log_rows[ self::REQUEST_ID ] = array(
 			array(
+				'id'                => 6,
+				'slug'              => 'hello',
+				'from_version'      => '0.00',
+				'to_version'        => '2.0',
+				'installed_version' => '0.00',
+				'update_type'       => 'plugin',
+				'update_status'     => 'success',
+				'raw'               => 'Logged empty version as 0.00.',
+			),
+			array(
 				'id'                => 7,
 				'slug'              => 'hello',
 				'from_version'      => '0.9',
@@ -849,18 +860,20 @@ class AbilitiesTest extends TestCase {
 		$result = Manual_Run::install_plugin( $this->plugin_request( 'hello.php', '2.0' ) );
 
 		$this->assertSame( 'hello.php', $result['items'][0]['id'] );
-		$this->assertSame( '1.0', $result['items'][0]['installed_version'] );
-		$this->assertNull( $result['items'][0]['checks']['offer_matched'] );
-		$this->assertSame( 'akismet', $result['items'][1]['id'] );
-		$this->assertSame( '1.5', $result['items'][1]['installed_version'] );
-		$this->assertSame( 'hello.php', $result['items'][2]['id'] );
-		$this->assertSame( '2.0', $result['items'][2]['installed_version'] );
-		$this->assertSame( 41, $result['items'][2]['log_id'] );
-		$this->assertTrue( $result['items'][2]['checks']['offer_matched'] );
+		$this->assertSame( '0.00', $result['items'][0]['installed_version'] );
+		$this->assertSame( 'hello.php', $result['items'][1]['id'] );
+		$this->assertSame( '1.0', $result['items'][1]['installed_version'] );
+		$this->assertNull( $result['items'][1]['checks']['offer_matched'] );
+		$this->assertSame( 'akismet', $result['items'][2]['id'] );
+		$this->assertSame( '1.5', $result['items'][2]['installed_version'] );
+		$this->assertSame( 'hello.php', $result['items'][3]['id'] );
+		$this->assertSame( '2.0', $result['items'][3]['installed_version'] );
+		$this->assertSame( 41, $result['items'][3]['log_id'] );
+		$this->assertTrue( $result['items'][3]['checks']['offer_matched'] );
 	}
 
 	/**
-	 * A subsite install takes and releases the updater lock on the main site.
+	 * A subsite install acquires and releases the main site's updater lock.
 	 */
 	public function test_updater_lock_uses_the_main_site_on_multisite(): void {
 		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
@@ -871,108 +884,159 @@ class AbilitiesTest extends TestCase {
 		MonkeyFunctions\when( 'is_multisite' )->justReturn( true );
 		MonkeyFunctions\when( 'is_plugin_active_for_network' )->justReturn( false );
 		MonkeyFunctions\when( 'plugin_basename' )->returnArg( 1 );
-		MonkeyFunctions\when( 'get_main_site_id' )->justReturn( 1 );
+		MonkeyFunctions\when( 'get_main_network_id' )->justReturn( 1 );
 
-		$blog   = 4;
-		$events = array();
+		$networks = array();
+		MonkeyFunctions\when( 'get_main_site_id' )->alias(
+			static function ( $network_id = null ) use ( &$networks ) {
+				$networks[] = $network_id;
+
+				return 1;
+			}
+		);
+
+		$blog    = 4;
+		$locks   = array();
+		$options = &$this->manual_run_options;
 		MonkeyFunctions\when( 'get_current_blog_id' )->alias(
 			static function () use ( &$blog ) {
 				return $blog;
 			}
 		);
 		MonkeyFunctions\when( 'switch_to_blog' )->alias(
-			static function ( $site_id ) use ( &$blog, &$events ) {
-				$blog     = (int) $site_id;
-				$events[] = array( 'switch', (int) $site_id );
+			static function ( $site_id ) use ( &$blog ) {
+				$blog = (int) $site_id;
 			}
 		);
 		MonkeyFunctions\when( 'restore_current_blog' )->alias(
-			static function () use ( &$blog, &$events ) {
-				$blog     = 4;
-				$events[] = 'restore';
+			static function () use ( &$blog ) {
+				$blog = 4;
 			}
 		);
-
-		$options = &$this->manual_run_options;
 		MonkeyFunctions\when( 'get_option' )->alias(
-			static function ( $key, $fallback = false ) use ( &$options, &$blog, &$events ) {
-				$events[] = array( 'get_option', $key, $blog );
+			static function ( $key, $fallback = false ) use ( &$options, &$locks, &$blog ) {
 				if ( 'auto_updater.lock' === $key ) {
-					return 1 === $blog ? time() : false;
+					return $locks[ $blog ][ $key ] ?? $fallback;
 				}
 
 				return $options[ $key ] ?? $fallback;
 			}
 		);
-
-		$held = Manual_Run::install_plugin( $this->plugin_request( 'hello.php', '2.0' ) );
-
-		$this->assert_install_error( $held, 'updatebee_update_in_progress' );
-		$this->assertSame( array(), $this->manual_run_options );
-		$this->assertSame(
-			array(
-				array( 'get_option', 'updatebee_manual_run_' . self::REQUEST_ID, 4 ),
-				array( 'switch', 1 ),
-				array( 'get_option', 'auto_updater.lock', 1 ),
-				'restore',
-			),
-			$events
-		);
-
-		$events = array();
-		MonkeyFunctions\when( 'get_option' )->alias(
-			static function ( $key, $fallback = false ) use ( &$options, &$blog, &$events ) {
-				$events[] = array( 'get_option', $key, $blog );
+		MonkeyFunctions\when( 'update_option' )->alias(
+			static function ( $key, $value ) use ( &$options, &$locks, &$blog ) {
 				if ( 'auto_updater.lock' === $key ) {
-					return false;
-				}
-
-				return $options[ $key ] ?? $fallback;
-			}
-		);
-		MonkeyFunctions\when( 'get_site_transient' )->alias(
-			static function ( $key ) use ( &$blog, &$events ) {
-				$events[] = array( 'transient', $key, $blog );
-				if ( 'update_plugins' === $key ) {
-					return (object) array(
-						'response' => array(
-							'hello.php' => (object) array(
-								'new_version' => '2.0',
-								'package'     => 'https://example.com/hello.zip',
-							),
-						),
-					);
-				}
-
-				return false;
-			}
-		);
-		MonkeyFunctions\when( 'add_option' )->alias(
-			static function ( $key, $value = '', $deprecated = '', $autoload = 'yes' ) use ( &$options, &$blog, &$events ) {
-				unset( $deprecated, $autoload );
-				$events[] = array( 'add_option', $key, $blog );
-				if ( array_key_exists( $key, $options ) ) {
-					return false;
+					$locks[ $blog ][ $key ] = $value;
+					return true;
 				}
 
 				$options[ $key ] = $value;
 				return true;
 			}
 		);
+		MonkeyFunctions\when( 'delete_option' )->alias(
+			static function ( $key ) use ( &$options, &$locks, &$blog ) {
+				if ( 'auto_updater.lock' === $key ) {
+					unset( $locks[ $blog ][ $key ] );
+					return true;
+				}
+
+				unset( $options[ $key ] );
+				return true;
+			}
+		);
+
+		$during                         = null;
+		ManualRunProbe::$during_upgrade = static function () use ( &$locks, &$blog, &$during ) {
+			$during = array(
+				'blog' => $blog,
+				'lock' => $locks[1]['auto_updater.lock'] ?? null,
+			);
+		};
 
 		$installed = Manual_Run::install_plugin( $this->plugin_request( 'hello.php', '2.0' ) );
 
 		$this->assertSame( 'completed', $installed['status'] );
-		$this->assertContains( array( 'transient', 'update_plugins', 4 ), $events );
-		$this->assertContains( array( 'add_option', 'updatebee_manual_run_' . self::REQUEST_ID, 4 ), $events );
-		$lock_read = array_search( array( 'get_option', 'auto_updater.lock', 1 ), $events, true );
-		$policy    = array_search( array( 'transient', 'update_plugins', 4 ), $events, true );
-		$this->assertIsInt( $lock_read );
-		$this->assertIsInt( $policy );
-		$this->assertLessThan( $policy, $lock_read );
-		$this->assertSame( array( 'switch', 1 ), $events[ count( $events ) - 2 ] );
-		$this->assertSame( 'restore', $events[ count( $events ) - 1 ] );
+		$this->assertSame( 4, $during['blog'] );
+		$this->assertNotNull( $during['lock'] );
+		$this->assertArrayNotHasKey( 'auto_updater.lock', $locks[1] ?? array() );
 		$this->assertSame( 4, $blog );
+		$this->assertContains( 1, $networks );
+		$this->assertNotContains( null, $networks, true );
+		$this->assertArrayHasKey( 'updatebee_manual_run_' . self::REQUEST_ID, $this->manual_run_options );
+
+		ManualRunProbe::$plugin_version = '1.0';
+		ManualRunProbe::$during_upgrade = static function () use ( &$locks ) {
+			$locks[1]['auto_updater.lock'] = 'reassigned';
+		};
+
+		$reassigned = Manual_Run::install_plugin(
+			$this->plugin_request( 'hello.php', '2.0', '33333333-3333-4333-8333-333333333333' )
+		);
+
+		$this->assertSame( 'completed', $reassigned['status'] );
+		$this->assertSame( 'reassigned', $locks[1]['auto_updater.lock'] );
+	}
+
+	/**
+	 * A listener after the log row is stored cannot fail an install that already finished.
+	 */
+	public function test_after_log_insert_exception_does_not_fail_the_install(): void {
+		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
+			define( 'WP_PLUGIN_DIR', sys_get_temp_dir() . '/updatebee-manual-run-plugins' );
+		}
+
+		$this->stub_manual_install();
+		$hooks = array();
+		MonkeyFunctions\when( 'add_action' )->alias(
+			static function ( $hook, $callback ) use ( &$hooks ) {
+				$hooks[ $hook ][] = $callback;
+				return true;
+			}
+		);
+		MonkeyFunctions\when( 'do_action' )->alias(
+			static function ( $hook, ...$args ) use ( &$hooks ) {
+				foreach ( $hooks[ $hook ] ?? array() as $callback ) {
+					$callback( ...$args );
+				}
+			}
+		);
+		MonkeyFunctions\when( 'apply_filters' )->alias(
+			static function ( $hook, $value ) {
+				unset( $hook );
+
+				return $value;
+			}
+		);
+		MonkeyFunctions\when( 'current_time' )->justReturn( '2026-01-01 00:00:00' );
+		MonkeyFunctions\when( 'get_current_user_id' )->justReturn( 1 );
+
+		ManualRunProbe::$during_upgrade = static function () {
+			add_action(
+				'updatebee_after_log_insert',
+				static function ( ...$args ) {
+					unset( $args );
+					throw new \RuntimeException( 'listener failed' );
+				}
+			);
+			( new Logs() )->insert_log( 'Hello Dolly', 'hello.php', 1, '', '2.0', 'manual', 'plugin', 'success', 'Plugin updated.' );
+		};
+
+		$installed = Manual_Run::install_plugin( $this->plugin_request( 'hello.php', '2.0' ) );
+
+		$this->assertSame( 'completed', $installed['status'] );
+		$this->assertSame( 'installed', $installed['items'][0]['outcome'] );
+		$this->assertSame( '2.0', $installed['items'][0]['installed_version'] );
+
+		ManualRunProbe::$plugin_version = '1.0';
+		ManualRunProbe::$during_upgrade = static function () {
+			throw new \RuntimeException( 'upgrader failed' );
+		};
+
+		$failed = Manual_Run::install_plugin(
+			$this->plugin_request( 'hello.php', '2.0', '33333333-3333-4333-8333-333333333333' )
+		);
+
+		$this->assert_install_error( $failed, 'updatebee_plugin_update_failed' );
 	}
 
 	/**
@@ -1221,6 +1285,28 @@ class AbilitiesTest extends TestCase {
 
 				return ManualRunProbe::$log_rows[ $batch ] ?? array();
 			}
+
+			/**
+			 * Stored id of the latest inserted log row.
+			 *
+			 * @var int
+			 */
+			public $insert_id = 0;
+
+			/**
+			 * Record a log insert and expose its id.
+			 *
+			 * @param string               $table  Table name.
+			 * @param array<string, mixed> $data   Row values.
+			 * @param array<int, string>   $format Placeholder formats.
+			 * @return int Rows inserted.
+			 */
+			public function insert( $table, $data = array(), $format = null ) {
+				unset( $table, $data, $format );
+				$this->insert_id = 99;
+
+				return 1;
+			}
 		};
 		$this->stub_option_helpers();
 		ManualRunProbe::reset();
@@ -1233,8 +1319,8 @@ class AbilitiesTest extends TestCase {
 		$lock    = &$this->updater_lock;
 		MonkeyFunctions\when( 'get_option' )->alias(
 			static function ( $key, $fallback = false ) use ( &$options, &$lock ) {
-				if ( 'auto_updater.lock' === $key ) {
-					return null === $lock ? false : $lock;
+				if ( 'auto_updater.lock' === $key && null !== $lock ) {
+					return $lock;
 				}
 
 				return $options[ $key ] ?? $fallback;
@@ -1254,6 +1340,12 @@ class AbilitiesTest extends TestCase {
 		MonkeyFunctions\when( 'update_option' )->alias(
 			static function ( $key, $value ) use ( &$options ) {
 				$options[ $key ] = $value;
+				return true;
+			}
+		);
+		MonkeyFunctions\when( 'delete_option' )->alias(
+			static function ( $key ) use ( &$options ) {
+				unset( $options[ $key ] );
 				return true;
 			}
 		);
@@ -1389,15 +1481,16 @@ class AbilitiesTest extends TestCase {
 	/**
 	 * Plugin install input.
 	 *
-	 * @param string $file    Plugin basename.
-	 * @param string $version Requested version.
+	 * @param string $file       Plugin basename.
+	 * @param string $version    Requested version.
+	 * @param string $request_id Request id.
 	 * @return array<string, string> Ability input.
 	 */
-	private function plugin_request( string $file, string $version ): array {
+	private function plugin_request( string $file, string $version, string $request_id = self::REQUEST_ID ): array {
 		return array(
 			'file'       => $file,
 			'version'    => $version,
-			'request_id' => self::REQUEST_ID,
+			'request_id' => $request_id,
 		);
 	}
 

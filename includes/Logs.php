@@ -70,6 +70,16 @@ class Logs {
 	private static $batch_owner = null;
 
 	/**
+	 * Log row ids inserted for the batch that is open, or the batch that just closed.
+	 *
+	 * Callers read this list because insert_log() does not return an id.
+	 * It is cleared when the next batch opens.
+	 *
+	 * @var array<int, int>
+	 */
+	private static $written_log_ids = array();
+
+	/**
 	 * Whether the wp_maybe_auto_update action opened the current automatic batch.
 	 *
 	 * Force updates open the batch before calling wp_maybe_auto_update() directly.
@@ -417,8 +427,9 @@ class Logs {
 			$batch_id = wp_generate_uuid4();
 		}
 
-		self::$batch_id    = $batch_id;
-		self::$batch_owner = $owner;
+		self::$batch_id        = $batch_id;
+		self::$batch_owner     = $owner;
+		self::$written_log_ids = array();
 
 		return self::$batch_id;
 	}
@@ -436,6 +447,28 @@ class Logs {
 		self::$batch_id                    = null;
 		self::$batch_owner                 = null;
 		self::$automatic_action_owns_batch = false;
+	}
+
+	/**
+	 * Row ids inserted since the current batch opened.
+	 *
+	 * @return array<int, int> Log row ids, oldest first.
+	 */
+	public static function written_log_ids(): array {
+		return self::$written_log_ids;
+	}
+
+	/**
+	 * Remember a log row inserted for the current batch.
+	 *
+	 * @param int $log_id Database id of the row that was stored.
+	 */
+	public static function remember_written_log_id( int $log_id ): void {
+		if ( $log_id <= 0 ) {
+			return;
+		}
+
+		self::$written_log_ids[] = $log_id;
 	}
 
 	/**
@@ -548,10 +581,16 @@ class Logs {
 		}
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Custom logs table insert.
-		$wpdb->insert( $table_name, $row, $formats );
+		$inserted = $wpdb->insert( $table_name, $row, $formats );
+		if ( false !== $inserted && isset( $wpdb->insert_id ) ) {
+			self::remember_written_log_id( (int) $wpdb->insert_id );
+		}
 
 		/**
 		 * Run an action after saving the log entry.
+		 *
+		 * A listener runs after the row is stored. Its failure must not undo the
+		 * install that already committed.
 		 *
 		 * @param string $name            Upgrade name.
 		 * @param string $slug            Slug for the update.
@@ -562,7 +601,11 @@ class Logs {
 		 * @param string $status          Status of the upgrade.
 		 * @param string $notes           Raw upgrade notes.
 		 */
-		do_action( 'updatebee_after_log_insert', $name, $slug, $user_id, $prev_version, $current_version, $update_type, $status, $notes );
+		try {
+			do_action( 'updatebee_after_log_insert', $name, $slug, $user_id, $prev_version, $current_version, $update_type, $status, $notes );
+		} catch ( \Throwable $thrown ) {
+			unset( $thrown );
+		}
 
 		$entry = array(
 			'name'          => $name,
