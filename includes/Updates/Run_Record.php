@@ -141,7 +141,7 @@ class Run_Record {
 	public static function read_option( string $name ) {
 		global $wpdb;
 
-		if ( $wpdb instanceof \wpdb && '' !== $wpdb->options && method_exists( $wpdb, 'get_var' ) && method_exists( $wpdb, 'prepare' ) ) {
+		if ( $wpdb instanceof \wpdb && '' !== $wpdb->options ) {
 			$table = \esc_sql( $wpdb->options );
 			// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is escaped. The read must not honor notoptions.
 			$value = $wpdb->get_var(
@@ -426,7 +426,7 @@ class Run_Record {
 			'owner' => $claimant,
 		);
 
-		if ( $wpdb instanceof \wpdb && '' !== $wpdb->options && method_exists( $wpdb, 'query' ) && method_exists( $wpdb, 'prepare' ) ) {
+		if ( $wpdb instanceof \wpdb && '' !== $wpdb->options ) {
 			$table = \esc_sql( $wpdb->options );
 			// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is escaped. One statement reserves the id.
 			$inserted = $wpdb->query(
