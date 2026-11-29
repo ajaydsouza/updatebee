@@ -873,8 +873,14 @@ class UpdatesRuntimeTest extends TestCase {
 		$this->stub_force_update_hooks( $filters );
 		unset( $GLOBALS['wpdb'] );
 		$this->stub_run_option_store( false );
+		$deleted = array();
 		MonkeyFunctions\expect( 'delete_option' )->never();
-		MonkeyFunctions\expect( 'wp_cache_delete' )->once()->with( 'auto_updater.lock', 'options' );
+		MonkeyFunctions\when( 'wp_cache_delete' )->alias(
+			static function ( $key, $group = '' ) use ( &$deleted ) {
+				$deleted[] = array( $key, $group );
+				return true;
+			}
+		);
 		MonkeyFunctions\when( 'wp_maybe_auto_update' )->alias(
 			static function () use ( &$updates ) {
 				++$updates;
@@ -890,6 +896,8 @@ class UpdatesRuntimeTest extends TestCase {
 		$this->assertSame( $outcome, $replay );
 		$this->assertSame( 1, $updates );
 		$this->assertNotContains( 'updraftplus_boot_backup', $filters );
+		$this->assertContains( array( 'auto_updater.lock', 'options' ), $deleted );
+		$this->assertContains( array( 'updatebee_auto_run_11111111-1111-4111-8111-111111111111', 'options' ), $deleted );
 	}
 
 	/**
@@ -927,12 +935,24 @@ class UpdatesRuntimeTest extends TestCase {
 				'get_option',
 				array( 'auto_updater.lock', 'options' ),
 				array( 'auto_updater.lock', 'options' ),
+				array( 'updatebee_manual_run_11111111-1111-4111-8111-111111111111', 'options' ),
+				array( 'notoptions', 'options' ),
+				'get_option',
+				array( 'updatebee_run_owner_11111111-1111-4111-8111-111111111111', 'options' ),
+				array( 'notoptions', 'options' ),
+				array( 'updatebee_run_owner_11111111-1111-4111-8111-111111111111', 'options' ),
+				array( 'notoptions', 'options' ),
 				'get_option',
 				array( 'updatebee_auto_run_11111111-1111-4111-8111-111111111111', 'options' ),
+				array( 'notoptions', 'options' ),
+				array( 'updatebee_auto_run_11111111-1111-4111-8111-111111111111', 'options' ),
+				array( 'notoptions', 'options' ),
 				'get_option',
 				'wp_maybe_auto_update',
 				'get_option',
 				'get_option',
+				array( 'updatebee_auto_run_11111111-1111-4111-8111-111111111111', 'options' ),
+				array( 'notoptions', 'options' ),
 				'get_option',
 			),
 			$during

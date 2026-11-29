@@ -26,6 +26,16 @@ class Run_Record {
 	private const OPTION_PREFIX = 'updatebee_auto_run_';
 
 	/**
+	 * Option prefix for a manual run with the same id.
+	 */
+	private const MANUAL_PREFIX = 'updatebee_manual_run_';
+
+	/**
+	 * Option prefix for the row that reserves an id for one namespace.
+	 */
+	private const OWNER_PREFIX = 'updatebee_run_owner_';
+
+	/**
 	 * Read the record for a run id.
 	 *
 	 * @param string $run_id Version 4 UUID.
@@ -36,12 +46,36 @@ class Run_Record {
 			return null;
 		}
 
-		$record = get_option( self::name( $run_id ), false );
+		$record = self::read_option( self::name( $run_id ) );
 		if ( ! is_array( $record ) || ! isset( $record['status'] ) ) {
 			return null;
 		}
 
 		return $record;
+	}
+
+	/**
+	 * Reserve an id for one namespace while the other namespace's record is absent.
+	 *
+	 * The owner row and the other namespace's record are decided by one insert.
+	 * A lost insert returns true only when this namespace already owns the id.
+	 *
+	 * @param string $run_id   Version 4 UUID.
+	 * @param string $claimant manual or automatic.
+	 * @return bool True when this namespace may write its own record.
+	 */
+	public static function claim_namespace( string $run_id, string $claimant ): bool {
+		if ( ! wp_is_uuid( $run_id, 4 ) || ( 'manual' !== $claimant && 'automatic' !== $claimant ) ) {
+			return false;
+		}
+
+		if ( self::insert_owner( $run_id, $claimant ) ) {
+			return true;
+		}
+
+		$owner = self::read_option( self::OWNER_PREFIX . $run_id );
+
+		return is_array( $owner ) && ( $owner['owner'] ?? '' ) === $claimant;
 	}
 
 	/**
@@ -64,7 +98,11 @@ class Run_Record {
 			'receipt'    => null,
 			'results'    => array(),
 		);
-		$name   = self::name( $run_id );
+		if ( ! self::claim_namespace( $run_id, 'automatic' ) ) {
+			return false;
+		}
+
+		$name = self::name( $run_id );
 		if ( self::insert_new( $name, $record ) ) {
 			return true;
 		}
@@ -77,27 +115,52 @@ class Run_Record {
 	/**
 	 * Drop cached lookups for one option before reading it back.
 	 *
-	 * The notoptions entry is removed as well as the option value. A stale
-	 * absence marker would hide a claim another request just inserted.
+	 * The whole notoptions cache is deleted. Writing back a copy of that array
+	 * would let a concurrent update restore a marker this request removed.
 	 *
 	 * @param string $name Option name.
 	 */
 	public static function forget_cached_option( string $name ): void {
-		if ( function_exists( 'wp_cache_delete' ) ) {
-			wp_cache_delete( $name, 'options' );
-		}
-
-		if ( ! function_exists( 'wp_cache_get' ) || ! function_exists( 'wp_cache_set' ) ) {
+		if ( ! function_exists( 'wp_cache_delete' ) ) {
 			return;
 		}
 
-		$missing = wp_cache_get( 'notoptions', 'options' );
-		if ( ! is_array( $missing ) || ! array_key_exists( $name, $missing ) ) {
-			return;
+		wp_cache_delete( $name, 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
+	}
+
+	/**
+	 * Read one option from the database when WordPress can query it.
+	 *
+	 * A notoptions marker is not consulted, so a stale absence entry cannot hide
+	 * a row that is already stored.
+	 *
+	 * @param string $name Option name.
+	 * @return mixed Stored value, or false when the row is absent.
+	 */
+	public static function read_option( string $name ) {
+		global $wpdb;
+
+		if ( $wpdb instanceof \wpdb && '' !== $wpdb->options && method_exists( $wpdb, 'get_var' ) && method_exists( $wpdb, 'prepare' ) ) {
+			$table = \esc_sql( $wpdb->options );
+			// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is escaped. The read must not honor notoptions.
+			$value = $wpdb->get_var(
+				$wpdb->prepare(
+					"SELECT option_value FROM `{$table}` WHERE option_name = %s LIMIT 1",
+					$name
+				)
+			);
+			// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			if ( ! is_string( $value ) ) {
+				return false;
+			}
+
+			return maybe_unserialize( $value );
 		}
 
-		unset( $missing[ $name ] );
-		wp_cache_set( 'notoptions', $missing, 'options' );
+		self::forget_cached_option( $name );
+
+		return get_option( $name, false );
 	}
 
 	/**
@@ -334,7 +397,7 @@ class Run_Record {
 
 			self::forget_cached_option( $name );
 
-			return self::matches( get_option( $name, false ), $record );
+			return self::matches( self::read_option( $name ), $record );
 		}
 
 		if ( false === add_option( $name, $record, '', false ) ) {
@@ -344,7 +407,53 @@ class Run_Record {
 
 		self::forget_cached_option( $name );
 
-		return self::matches( get_option( $name, false ), $record );
+		return self::matches( self::read_option( $name ), $record );
+	}
+
+	/**
+	 * Insert the namespace owner unless the other namespace already has this id.
+	 *
+	 * @param string $run_id   Version 4 UUID.
+	 * @param string $claimant manual or automatic.
+	 * @return bool True when this call inserted the owner row.
+	 */
+	private static function insert_owner( string $run_id, string $claimant ): bool {
+		global $wpdb;
+
+		$name  = self::OWNER_PREFIX . $run_id;
+		$other = ( 'manual' === $claimant ? self::OPTION_PREFIX : self::MANUAL_PREFIX ) . $run_id;
+		$row   = array(
+			'owner' => $claimant,
+		);
+
+		if ( $wpdb instanceof \wpdb && '' !== $wpdb->options && method_exists( $wpdb, 'query' ) && method_exists( $wpdb, 'prepare' ) ) {
+			$table = \esc_sql( $wpdb->options );
+			// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is escaped. One statement reserves the id.
+			$inserted = $wpdb->query(
+				$wpdb->prepare(
+					"INSERT INTO `{$table}` (`option_name`, `option_value`, `autoload`) SELECT %s, %s, %s WHERE NOT EXISTS ( SELECT 1 FROM `{$table}` WHERE `option_name` = %s )",
+					$name,
+					maybe_serialize( $row ),
+					'off',
+					$other
+				)
+			);
+			// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			if ( 1 !== (int) $inserted ) {
+				return false;
+			}
+
+			self::forget_cached_option( $name );
+
+			return self::matches( self::read_option( $name ), $row );
+		}
+
+		$existing = self::read_option( $other );
+		if ( is_array( $existing ) ) {
+			return false;
+		}
+
+		return self::insert_new( $name, $row );
 	}
 
 	/**

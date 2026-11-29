@@ -12,7 +12,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-use UpdateBee\Abilities\Manual_Run;
 use UpdateBee\Abilities\Receipt;
 use UpdateBee\Functions;
 use UpdateBee\Logs;
@@ -181,13 +180,6 @@ class Init {
 	 */
 	public static function run_auto_updates( bool $skip_delay = false, ?string $batch_id = null ): array {
 		if ( is_string( $batch_id ) && wp_is_uuid( $batch_id, 4 ) ) {
-			if ( is_array( Manual_Run::stored_record( $batch_id ) ) ) {
-				return array(
-					'status'  => 'running',
-					'results' => array(),
-				);
-			}
-
 			$prior = Run_Record::stored( $batch_id );
 			if ( is_array( $prior ) ) {
 				return Run_Record::outcome( $prior, $batch_id );
@@ -238,9 +230,7 @@ class Init {
 		try {
 			// This calls the function directly, so the wp_maybe_auto_update action never fires.
 			$run_id = Logs::begin_batch( 'automatic', $batch_id );
-			if ( null === $claimed && is_array( Manual_Run::stored_record( $run_id ) ) ) {
-				$started = false;
-			} elseif ( null === $claimed ) {
+			if ( null === $claimed ) {
 				if ( ! Run_Record::claim( $run_id ) ) {
 					$started = false;
 				} else {

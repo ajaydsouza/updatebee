@@ -87,10 +87,6 @@ class Manual_Run {
 		$name       = self::option_name( $request_id );
 		$existing   = self::read_record( $name );
 
-		if ( null !== Run_Record::stored( $request_id ) ) {
-			return self::conflict();
-		}
-
 		if ( null !== $existing ) {
 			if ( self::identity_differs( $existing, $type, $id, $version ) ) {
 				return self::conflict();
@@ -163,7 +159,12 @@ class Manual_Run {
 			return $claimed;
 		}
 
-		$upgraded = self::upgrade( $type, $id, $version, $request_id, $offer );
+		try {
+			$upgraded = self::upgrade( $type, $id, $version, $request_id, $offer );
+		} catch ( \Throwable ) {
+			self::mark_failed( $name, $claimed, $type, $id, $version );
+			return self::failure( $type );
+		}
 		if ( is_wp_error( $upgraded ) ) {
 			self::mark_failed( $name, $claimed, $type, $id, $version );
 			return $upgraded;
@@ -502,6 +503,13 @@ class Manual_Run {
 	 * @return array<string, mixed>|\WP_Error The running record when this call owns the claim.
 	 */
 	private static function claim( string $name, bool $replace, ?array $expected, string $type, string $id, string $version ) {
+		if ( ! $replace ) {
+			$run_id = substr( $name, strlen( self::OPTION_PREFIX ) );
+			if ( ! Run_Record::claim_namespace( $run_id, 'manual' ) ) {
+				return self::conflict();
+			}
+		}
+
 		$record = self::record( $type, $id, $version, self::RECORD_RUNNING, null );
 		$saved  = self::persist( $name, $replace, $record, $expected );
 		if ( true === $saved ) {
@@ -591,7 +599,7 @@ class Manual_Run {
 		if ( ! $replace ) {
 			add_option( $name, $record, '', false );
 			Run_Record::forget_cached_option( $name );
-			$stored = get_option( $name, false );
+			$stored = Run_Record::read_option( $name );
 			if ( Run_Record::matches( $stored, $record ) ) {
 				return true;
 			}
