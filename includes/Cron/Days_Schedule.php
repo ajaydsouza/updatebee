@@ -12,6 +12,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+use UpdateBee\Updates\Update_Plan;
+
 /**
  * Filters auto_update_* when sub-daily or daily weekday rules apply.
  */
@@ -93,14 +95,18 @@ class Days_Schedule {
 		}
 
 		$context = current_filter();
+		if ( 'auto_update_plugin' === $context ) {
+			return ! Update_Plan::weekday_blocks_now( 'plugin' );
+		}
+
+		if ( 'auto_update_theme' === $context ) {
+			return ! Update_Plan::weekday_blocks_now( 'theme' );
+		}
+
 		switch ( $context ) {
 			case 'auto_update_core':
 				$options = Updates_Cron::get_cron_options( Updates_Cron::CONTEXT_CORE );
 				break;
-			case 'auto_update_theme':
-				$options = Updates_Cron::get_cron_options( Updates_Cron::CONTEXT_THEMES );
-				break;
-			case 'auto_update_plugin':
 			case 'auto_update_translation':
 				$options = Updates_Cron::get_cron_options( Updates_Cron::CONTEXT_PLUGINS );
 				break;

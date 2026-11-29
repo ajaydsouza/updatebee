@@ -108,7 +108,7 @@ class Version_Controlled {
 			return $update;
 		}
 
-		if ( self::is_plugin( (string) $item->plugin ) ) {
+		if ( Update_Plan::is_version_controlled( 'plugin', (string) $item->plugin ) ) {
 			return false;
 		}
 
@@ -127,7 +127,7 @@ class Version_Controlled {
 			return $update;
 		}
 
-		if ( self::is_theme( (string) $item->theme ) ) {
+		if ( Update_Plan::is_version_controlled( 'theme', (string) $item->theme ) ) {
 			return false;
 		}
 

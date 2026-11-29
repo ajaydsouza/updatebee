@@ -180,6 +180,15 @@ class Registry {
 		);
 
 		self::register(
+			'get-update-plan',
+			__( 'Get Update Plan', 'updatebee' ),
+			__( 'Predicts what the next automatic run would do with each pending plugin and theme offer. Each row includes the plugin basename or theme stylesheet, the installed and offered versions, the action (install, wait, or skip), the reason, and the next eligible run as a Unix timestamp or null. This does not install updates, write logs, or change delay stamps.', 'updatebee' ),
+			array( Read::class, 'get_update_plan' ),
+			self::annotations( true, false, true ),
+			self::update_plan_schema()
+		);
+
+		self::register(
 			'get-update-schedule',
 			__( 'Get Update Schedule', 'updatebee' ),
 			__( 'Returns the next scheduled run for wp_update_plugins, wp_update_themes, and wp_version_check. wp_cron_disabled is true when wp-config.php sets DISABLE_WP_CRON to true. This ability does not change that constant.', 'updatebee' ),
@@ -725,6 +734,47 @@ class Registry {
 		$schema['required'][]               = 'stacktrace';
 
 		return $schema;
+	}
+
+	/**
+	 * Schema for the predicted automatic-update plan.
+	 *
+	 * @return array<string, mixed> JSON schema.
+	 */
+	private static function update_plan_schema(): array {
+		return self::object_schema(
+			array(
+				'items' => array(
+					'type'        => 'array',
+					'description' => __( 'Pending plugin and theme offers.', 'updatebee' ),
+					'items'       => self::object_schema(
+						array(
+							'type'              => array(
+								'type' => 'string',
+								'enum' => array( 'plugin', 'theme' ),
+							),
+							'id'                => self::string_property( __( 'Plugin basename or theme stylesheet.', 'updatebee' ) ),
+							'from_version'      => self::string_property( __( 'Installed version.', 'updatebee' ) ),
+							'to_version'        => self::string_property( __( 'Offered version.', 'updatebee' ) ),
+							'action'            => array(
+								'type' => 'string',
+								'enum' => array( 'install', 'wait', 'skip' ),
+							),
+							'reason'            => array(
+								'type' => 'string',
+								'enum' => array( 'ready', 'delayed', 'weekday', 'blocked', 'skipped', 'version_controlled', 'patch_held', 'no_package', 'untested', 'not_scheduled' ),
+							),
+							'next_eligible_run' => array(
+								'type'        => array( 'integer', 'null' ),
+								'description' => __( 'Unix time of the next automatic install, or null when the offer will not auto-install.', 'updatebee' ),
+							),
+						),
+						array( 'type', 'id', 'from_version', 'to_version', 'action', 'reason', 'next_eligible_run' )
+					),
+				),
+			),
+			array( 'items' )
+		);
 	}
 
 	/**

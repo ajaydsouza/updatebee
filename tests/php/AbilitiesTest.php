@@ -115,6 +115,7 @@ class AbilitiesTest extends TestCase {
 			'updatebee/get-logs',
 			'updatebee/get-log',
 			'updatebee/get-fatal-findings',
+			'updatebee/get-update-plan',
 			'updatebee/get-update-schedule',
 			'updatebee/set-update-policy',
 			'updatebee/set-plugin-policy',
@@ -134,6 +135,10 @@ class AbilitiesTest extends TestCase {
 
 		$this->assertTrue( self::$abilities['updatebee/get-update-policy']['meta']['annotations']['readonly'] );
 		$this->assertFalse( self::$abilities['updatebee/get-update-policy']['meta']['annotations']['destructive'] );
+		$this->assertTrue( self::$abilities['updatebee/get-update-plan']['meta']['annotations']['readonly'] );
+		$this->assertTrue( self::$abilities['updatebee/get-update-plan']['meta']['annotations']['idempotent'] );
+		$this->assertFalse( self::$abilities['updatebee/get-update-plan']['meta']['annotations']['destructive'] );
+		$this->assertStringContainsString( 'does not install updates', self::$abilities['updatebee/get-update-plan']['description'] );
 		$this->assertTrue( self::$abilities['updatebee/run-auto-updates']['meta']['annotations']['destructive'] );
 		$this->assertFalse( self::$abilities['updatebee/run-auto-updates']['meta']['annotations']['readonly'] );
 		$this->assertFalse( self::$abilities['updatebee/run-auto-updates']['meta']['annotations']['idempotent'] );
@@ -410,6 +415,80 @@ class AbilitiesTest extends TestCase {
 				}
 			}
 		);
+	}
+
+	/**
+	 * The update plan names the plugin, both versions, and the predicted action.
+	 */
+	public function test_get_update_plan_returns_offer_fields(): void {
+		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
+			define( 'WP_PLUGIN_DIR', sys_get_temp_dir() );
+		}
+		$this->stub_option_helpers();
+		MonkeyFunctions\when( 'absint' )->alias(
+			static function ( $value ) {
+				return abs( (int) $value );
+			}
+		);
+		MonkeyFunctions\when( 'add_filter' )->justReturn( true );
+		MonkeyFunctions\when( 'sanitize_text_field' )->returnArg( 1 );
+		MonkeyFunctions\when( 'sanitize_title' )->returnArg( 1 );
+		MonkeyFunctions\when( 'wp_kses_post' )->returnArg( 1 );
+		MonkeyFunctions\when( 'wp_create_nonce' )->justReturn( 'nonce' );
+		MonkeyFunctions\when( 'wp_get_scheduled_event' )->justReturn( false );
+		MonkeyFunctions\when( 'wp_get_themes' )->justReturn( array() );
+		MonkeyFunctions\when( 'get_plugin_data' )->justReturn(
+			array(
+				'Version' => '1.0',
+			)
+		);
+		MonkeyFunctions\when( 'get_plugins' )->justReturn(
+			array(
+				'hello.php' => array(
+					'Name'    => 'Hello Dolly',
+					'Version' => '1.0',
+				),
+			)
+		);
+		MonkeyFunctions\when( 'get_site_option' )->alias(
+			static function ( $key, $default_value = false ) {
+				if ( 'updatebee_options' === $key ) {
+					return array(
+						'plugin_auto_updates' => 'on',
+					);
+				}
+
+				return $default_value;
+			}
+		);
+		MonkeyFunctions\when( 'get_site_transient' )->alias(
+			static function ( $key ) {
+				if ( 'update_plugins' !== $key ) {
+					return false;
+				}
+
+				return (object) array(
+					'response' => array(
+						'hello.php' => (object) array(
+							'new_version' => '1.1',
+							'package'     => '',
+						),
+					),
+				);
+			}
+		);
+
+		$plan = Read::get_update_plan();
+
+		$this->assertArrayHasKey( 'items', $plan );
+		$this->assertCount( 1, $plan['items'] );
+		$this->assertSame( 'plugin', $plan['items'][0]['type'] );
+		$this->assertSame( 'hello.php', $plan['items'][0]['id'] );
+		$this->assertSame( '1.0', $plan['items'][0]['from_version'] );
+		$this->assertSame( '1.1', $plan['items'][0]['to_version'] );
+		$this->assertSame( 'skip', $plan['items'][0]['action'] );
+		$this->assertSame( 'no_package', $plan['items'][0]['reason'] );
+		$this->assertNull( $plan['items'][0]['next_eligible_run'] );
 	}
 
 	/**

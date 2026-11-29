@@ -168,8 +168,8 @@ class Delay_Updates {
 			return $update;
 		}
 
-		if ( time() < (int) $plugin_updates[ $plugin_file ]['time'] + ( $delay * DAY_IN_SECONDS ) ) {
-			if ( Upgrade_Notice_Keywords::cuts_the_line( $item ) ) {
+		if ( Update_Plan::delay_window_open( 'plugin', $plugin_file ) ) {
+			if ( Update_Plan::notice_cuts_the_line( $item ) ) {
 				return $update;
 			}
 
@@ -216,8 +216,8 @@ class Delay_Updates {
 			return $update;
 		}
 
-		if ( time() < (int) $theme_updates[ $theme_slug ]['time'] + ( $delay * DAY_IN_SECONDS ) ) {
-			if ( Upgrade_Notice_Keywords::cuts_the_line( $item ) ) {
+		if ( Update_Plan::delay_window_open( 'theme', $theme_slug ) ) {
+			if ( Update_Plan::notice_cuts_the_line( $item ) ) {
 				return $update;
 			}
 

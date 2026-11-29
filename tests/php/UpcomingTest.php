@@ -12,6 +12,7 @@ use ReflectionClass;
 use UpdateBee\Options;
 use UpdateBee\Updates\Delay_Updates;
 use UpdateBee\Updates\Upcoming;
+use UpdateBee\Updates\Update_Plan;
 use UpdateBee\Updates\Version_Controlled;
 
 /**
@@ -657,6 +658,24 @@ class UpcomingTest extends TestCase {
 		$this->assertSame( 'eligible', $other['Readiness'] );
 		$this->assertSame( $this->moment( $next ), $other['InstallsAt'] );
 		$this->assertTrue( $other['CanUpdate'] );
+
+		$plan = array();
+		foreach ( Update_Plan::items() as $item ) {
+			$plan[ $item['id'] ] = $item;
+		}
+
+		$this->assertSame( 'skip', $plan['hello.php']['action'] );
+		$this->assertSame( 'no_package', $plan['hello.php']['reason'] );
+		$this->assertSame( '1.0', $plan['hello.php']['from_version'] );
+		$this->assertSame( '1.1', $plan['hello.php']['to_version'] );
+		$this->assertNull( $plan['hello.php']['next_eligible_run'] );
+		$this->assertSame( 'install', $plan['akismet/akismet.php']['action'] );
+		$this->assertSame( 'ready', $plan['akismet/akismet.php']['reason'] );
+		$this->assertSame( $next, $plan['akismet/akismet.php']['next_eligible_run'] );
+		$this->assertSame( 'skip', $plan['chosen']['action'] );
+		$this->assertSame( 'no_package', $plan['chosen']['reason'] );
+		$this->assertSame( 'install', $plan['other']['action'] );
+		$this->assertSame( 'ready', $plan['other']['reason'] );
 	}
 
 	/**

@@ -77,7 +77,7 @@ class Skip_Version {
 		}
 
 		$version = isset( $item->new_version ) ? (string) $item->new_version : '';
-		if ( self::is_skipped( 'plugin', (string) $item->plugin, $version ) ) {
+		if ( Update_Plan::version_is_skipped( 'plugin', (string) $item->plugin, $version ) ) {
 			Functions::log_version_skipped( (string) $item->plugin, 'plugin', $version );
 			return false;
 		}
@@ -98,7 +98,7 @@ class Skip_Version {
 		}
 
 		$version = isset( $item->new_version ) ? (string) $item->new_version : '';
-		if ( self::is_skipped( 'theme', (string) $item->theme, $version ) ) {
+		if ( Update_Plan::version_is_skipped( 'theme', (string) $item->theme, $version ) ) {
 			Functions::log_version_skipped( (string) $item->theme, 'theme', $version );
 			return false;
 		}

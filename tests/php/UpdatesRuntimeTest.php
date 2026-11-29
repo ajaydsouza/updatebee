@@ -18,6 +18,7 @@ use UpdateBee\Updates\Delay_Updates;
 use UpdateBee\Updates\Init;
 use UpdateBee\Updates\Upgrade_Notice_Keywords;
 use UpdateBee\Updates\Plugins;
+use UpdateBee\Updates\Update_Plan;
 use UpdateBee\Updates\Themes;
 use UpdateBee\Updates\Translations;
 
@@ -468,6 +469,22 @@ class UpdatesRuntimeTest extends TestCase {
 		$this->assertFalse( $plugins->maybe_auto_update_plugin( false, $item ) );
 		$this->assertCount( 1, $wpdb->insert_calls );
 		$this->assertSame( 'skipped', $wpdb->insert_calls[0][1]['update_status'] );
+
+		$decision = Update_Plan::decide(
+			'plugin',
+			'hello.php',
+			'1.2.3',
+			array(
+				'new_version' => '1.3.0',
+				'has_package' => true,
+			),
+			false,
+			false,
+			null
+		);
+		$this->assertSame( 'skip', $decision['action'] );
+		$this->assertSame( 'patch_held', $decision['reason'] );
+		$this->assertNull( $decision['next_eligible_run'] );
 	}
 
 	/**

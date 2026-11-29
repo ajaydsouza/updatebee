@@ -22,6 +22,7 @@ use UpdateBee\Tables\Table_Themes;
 use UpdateBee\Updates\Fatal_Detection;
 use UpdateBee\Updates\Hide_Blocked_Updates;
 use UpdateBee\Updates\Init as Updates_Init;
+use UpdateBee\Updates\Update_Plan;
 use UpdateBee\Updates\Version_Controlled;
 
 /**
@@ -347,6 +348,20 @@ class Read {
 			'enabled'      => Fatal_Detection::is_enabled(),
 			'findings'     => array_values( $findings ),
 			'unattributed' => Fatal_Detection::get_unattributed(),
+		);
+	}
+
+	/**
+	 * Predicted action for each pending plugin and theme offer.
+	 *
+	 * Reads the same decision the Upcoming screen and the automatic updater use.
+	 * This does not install updates or write logs.
+	 *
+	 * @return array{items: array<int, array<string, mixed>>} Plan rows.
+	 */
+	public static function get_update_plan(): array {
+		return array(
+			'items' => Update_Plan::items(),
 		);
 	}
 
