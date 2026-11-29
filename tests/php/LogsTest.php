@@ -23,6 +23,8 @@ class LogsTest extends TestCase {
 	 * Clear cached options between tests.
 	 */
 	protected function tearDown(): void {
+		Logs::end_batch( 'manual' );
+		Logs::end_batch( 'automatic' );
 		Options::flush_cache();
 		parent::tearDown();
 	}
@@ -96,6 +98,20 @@ class LogsTest extends TestCase {
 			array(
 				'hook'     => 'automatic_updates_complete',
 				'priority' => 9,
+			),
+			$hooks
+		);
+		$this->assertContains(
+			array(
+				'hook'     => 'wp_maybe_auto_update',
+				'priority' => 0,
+			),
+			$hooks
+		);
+		$this->assertContains(
+			array(
+				'hook'     => 'wp_maybe_auto_update',
+				'priority' => 11,
 			),
 			$hooks
 		);
@@ -728,6 +744,229 @@ class LogsTest extends TestCase {
 
 		$this->assertIsArray( $wpdb->inserted_row );
 		$this->assertSame( 'serialized-trace', $wpdb->inserted_row['stacktrace'] ?? null );
+	}
+
+	/**
+	 * A log written outside an update run leaves batch_id unset.
+	 */
+	public function test_insert_log_omits_batch_id_when_no_run_is_open(): void {
+		$this->stub_log_helpers();
+
+		$wpdb = $this->create_recording_wpdb();
+		$this->set_mock_wpdb( $wpdb );
+
+		$logs = new Logs();
+		$logs->insert_log( 'Plugin', 'plugin-slug', 0, '1.0.0', '1.0.1', 'automatic', 'plugin', 'skipped', '' );
+
+		$this->assertCount( 1, $wpdb->inserted_rows );
+		$this->assertArrayNotHasKey( 'batch_id', $wpdb->inserted_rows[0] );
+	}
+
+	/**
+	 * One begin covers every row in the run, and the next begin gets a new UUID.
+	 */
+	public function test_batch_id_is_shared_until_the_run_ends(): void {
+		$this->stub_log_helpers();
+		$this->stub_batch_uuids(
+			array(
+				'11111111-1111-4111-8111-111111111111',
+				'22222222-2222-4222-8222-222222222222',
+			)
+		);
+
+		$wpdb = $this->create_recording_wpdb();
+		$this->set_mock_wpdb( $wpdb );
+
+		$logs = new Logs();
+		Logs::begin_batch( 'automatic' );
+		$logs->insert_log( 'Plugin', 'one', 0, '1.0.0', '1.1.0', 'automatic', 'plugin', 'success', '' );
+		$logs->insert_log( 'Theme', 'two', 0, '2.0.0', '2.1.0', 'automatic', 'theme', 'failure', '' );
+		$first = Logs::current_batch_id();
+		Logs::end_batch( 'automatic' );
+
+		$this->assertNull( Logs::current_batch_id() );
+
+		Logs::begin_batch( 'automatic' );
+		$logs->insert_log( 'Plugin', 'three', 0, '3.0.0', '3.1.0', 'automatic', 'plugin', 'success', '' );
+
+		$this->assertSame( '11111111-1111-4111-8111-111111111111', $first );
+		$this->assertSame( $first, $wpdb->inserted_rows[0]['batch_id'] );
+		$this->assertSame( $first, $wpdb->inserted_rows[1]['batch_id'] );
+		$this->assertSame( '22222222-2222-4222-8222-222222222222', $wpdb->inserted_rows[2]['batch_id'] );
+	}
+
+	/**
+	 * A second begin keeps the UUID that is already open.
+	 */
+	public function test_second_begin_does_not_rotate_the_open_batch(): void {
+		$this->stub_batch_uuids(
+			array(
+				'11111111-1111-4111-8111-111111111111',
+				'22222222-2222-4222-8222-222222222222',
+			)
+		);
+
+		$first  = Logs::begin_batch( 'automatic' );
+		$second = Logs::begin_batch( 'manual' );
+
+		$this->assertSame( $first, $second );
+		$this->assertSame( '11111111-1111-4111-8111-111111111111', Logs::current_batch_id() );
+	}
+
+	/**
+	 * Closing a manual run leaves an automatic batch in place.
+	 */
+	public function test_ending_a_manual_batch_leaves_the_automatic_batch_open(): void {
+		$this->stub_batch_uuids(
+			array(
+				'11111111-1111-4111-8111-111111111111',
+			)
+		);
+
+		$batch_id = Logs::begin_batch( 'automatic' );
+		Logs::end_batch( 'manual' );
+
+		$this->assertSame( $batch_id, Logs::current_batch_id() );
+	}
+
+	/**
+	 * One manual upgrader completion stamps the same batch ID on every plugin row.
+	 */
+	public function test_manual_upgrader_logs_share_one_batch_id(): void {
+		$this->stub_log_helpers();
+		$this->stub_batch_uuids(
+			array(
+				'11111111-1111-4111-8111-111111111111',
+				'22222222-2222-4222-8222-222222222222',
+			)
+		);
+		MonkeyFunctions\when( 'get_current_user_id' )->justReturn( 7 );
+		MonkeyFunctions\when( 'maybe_serialize' )->alias(
+			static function ( $data ) {
+				// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Mirrors maybe_serialize() in the unit test double.
+				return serialize( $data );
+			}
+		);
+
+		$wpdb = $this->create_recording_wpdb();
+		$this->set_mock_wpdb( $wpdb );
+
+		$logs       = new Logs();
+		$reflection = new ReflectionClass( $logs );
+		$messages   = $reflection->getProperty( 'log_messages' );
+		$messages->setAccessible( true );
+		$messages->setValue(
+			$logs,
+			array(
+				'plugin' => array(
+					'hello-dolly/hello.php' => array(
+						'name'   => 'Hello Dolly',
+						'from'   => '1.0.0',
+						'to'     => '1.1.0',
+						'status' => 1,
+					),
+					'akismet/akismet.php'   => array(
+						'name'   => 'Akismet',
+						'from'   => '5.0',
+						'to'     => '5.1',
+						'status' => 1,
+					),
+				),
+			)
+		);
+
+		$logs->initialize_log_messages(
+			array(
+				'hook_extra' => array(
+					'action' => 'update',
+				),
+			)
+		);
+		$logs->initialize_log_messages(
+			array(
+				'hook_extra' => array(
+					'action' => 'update',
+				),
+			)
+		);
+		$logs->log_upgrader_updates(
+			(object) array(),
+			array(
+				'action'  => 'update',
+				'type'    => 'plugin',
+				'plugins' => array( 'hello-dolly/hello.php', 'akismet/akismet.php' ),
+			)
+		);
+
+		$this->assertCount( 2, $wpdb->inserted_rows );
+		$this->assertSame( '11111111-1111-4111-8111-111111111111', $wpdb->inserted_rows[0]['batch_id'] );
+		$this->assertSame( '11111111-1111-4111-8111-111111111111', $wpdb->inserted_rows[1]['batch_id'] );
+		$this->assertSame( 'hello-dolly', $wpdb->inserted_rows[0]['slug'] );
+		$this->assertSame( 'akismet', $wpdb->inserted_rows[1]['slug'] );
+		$this->assertNull( Logs::current_batch_id() );
+	}
+
+	/**
+	 * Queue version-4 UUIDs returned by wp_generate_uuid4().
+	 *
+	 * @param array<int, string> $uuids UUIDs in the order a run should receive them.
+	 */
+	private function stub_batch_uuids( array $uuids ): void {
+		$pending = $uuids;
+		MonkeyFunctions\when( 'wp_generate_uuid4' )->alias(
+			static function () use ( &$pending ) {
+				$next = array_shift( $pending );
+
+				return is_string( $next ) ? $next : '';
+			}
+		);
+		MonkeyFunctions\when( 'wp_is_uuid' )->alias(
+			static function ( $uuid, $version = null ) {
+				unset( $version );
+
+				return is_string( $uuid ) && 1 === preg_match(
+					'/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/',
+					$uuid
+				);
+			}
+		);
+	}
+
+	/**
+	 * Create a wpdb double that records inserted rows.
+	 *
+	 * @return object
+	 */
+	private function create_recording_wpdb(): object {
+		return new class() {
+			/**
+			 * Table prefix.
+			 *
+			 * @var string
+			 */
+			public $base_prefix = 'wp_';
+
+			/**
+			 * Inserted rows.
+			 *
+			 * @var array<int, array<string, mixed>>
+			 */
+			public $inserted_rows = array();
+
+			/**
+			 * Mock wpdb insert.
+			 *
+			 * @param string               $table Table name.
+			 * @param array<string, mixed> $data  Row data.
+			 * @return bool
+			 */
+			public function insert( $table, $data ) {
+				unset( $table );
+				$this->inserted_rows[] = $data;
+
+				return true;
+			}
+		};
 	}
 
 	/**

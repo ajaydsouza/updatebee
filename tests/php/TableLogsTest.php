@@ -468,4 +468,38 @@ class TableLogsTest extends TestCase {
 
 		$this->assertStringContainsString( "update_status = 'security'", $wpdb->query_ran );
 	}
+
+	/**
+	 * The logs schema stores a nullable, non-unique batch ID.
+	 */
+	public function test_schema_includes_nullable_batch_id_index(): void {
+		$wpdb = new class() {
+			/**
+			 * Table prefix.
+			 *
+			 * @var string
+			 */
+			public $base_prefix = 'wp_';
+
+			/**
+			 * Mock charset clause.
+			 *
+			 * @return string
+			 */
+			public function get_charset_collate() {
+				return 'DEFAULT CHARSET=utf8mb4';
+			}
+		};
+		$this->set_mock_wpdb( $wpdb );
+
+		$method = new \ReflectionMethod( Table_Logs::class, 'get_table_schema' );
+		$method->setAccessible( true );
+		$schema = $method->invoke( null );
+
+		$this->assertSame( '1.2.0', Table_Logs::get_table_version() );
+		$this->assertIsString( $schema );
+		$this->assertStringContainsString( 'batch_id CHAR(36) NULL', $schema );
+		$this->assertStringContainsString( "\nKEY batch_id (batch_id)", $schema );
+		$this->assertStringNotContainsString( 'UNIQUE KEY batch_id', $schema );
+	}
 }

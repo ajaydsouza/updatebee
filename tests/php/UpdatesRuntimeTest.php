@@ -894,6 +894,7 @@ class UpdatesRuntimeTest extends TestCase {
 	 * @param array<int, string> $filters Filter hooks added during the run.
 	 */
 	private function stub_force_update_hooks( array &$filters ): void {
+		MonkeyFunctions\when( 'wp_generate_uuid4' )->justReturn( '11111111-1111-4111-8111-111111111111' );
 		MonkeyFunctions\when( 'add_filter' )->alias(
 			static function ( $hook ) use ( &$filters ) {
 				$filters[] = $hook;

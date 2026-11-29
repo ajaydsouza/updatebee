@@ -385,6 +385,7 @@ class AbilitiesTest extends TestCase {
 	 * @param callable $results Results WordPress would return.
 	 */
 	private function stub_force_update_run( callable $results ): void {
+		MonkeyFunctions\when( 'wp_generate_uuid4' )->justReturn( '11111111-1111-4111-8111-111111111111' );
 		$this->stub_option_helpers();
 		MonkeyFunctions\when( 'get_site_option' )->justReturn( array() );
 		MonkeyFunctions\when( 'get_site_transient' )->justReturn( (object) array( 'response' => array() ) );

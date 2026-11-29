@@ -54,7 +54,7 @@ class Table_Logs extends Tables {
 	 *
 	 * @var string
 	 */
-	protected static $table_version = '1.1.0';
+	protected static $table_version = '1.2.0';
 
 	/**
 	 * Table columns and their schema.
@@ -159,7 +159,33 @@ class Table_Logs extends Tables {
 			'prepare_symbol' => '%s',
 			'mapped_column'  => null,
 		),
+		'batch_id'      => array(
+			'name'           => 'batch_id',
+			'schema'         => 'CHAR(36) NULL',
+			'sanitize'       => array( self::class, 'sanitize_batch_id' ),
+			'validate'       => 'is_string',
+			'prepare_symbol' => '%s',
+			'mapped_column'  => null,
+			'index'          => true,
+		),
 	);
+
+	/**
+	 * Keep a version-4 UUID, or null when the value is not one.
+	 *
+	 * Empty and invalid values stay null so historical rows and events outside
+	 * a run are not stored as empty strings.
+	 *
+	 * @param mixed $value Raw batch ID.
+	 * @return string|null Sanitized UUID, or null.
+	 */
+	public static function sanitize_batch_id( $value ) {
+		if ( ! is_string( $value ) || ! wp_is_uuid( $value, 4 ) ) {
+			return null;
+		}
+
+		return $value;
+	}
 
 	/**
 	 * Get the table version.

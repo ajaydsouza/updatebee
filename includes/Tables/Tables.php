@@ -136,6 +136,22 @@ abstract class Tables {
 			$schema             .= "\nPRIMARY KEY  (" . implode( ',', $primary_key_columns ) . ')';
 		}
 
+		// Non-unique keys share a value across rows. dbDelta expects KEY, not INDEX.
+		$indexes = array_filter(
+			static::$columns,
+			function ( $column ) {
+				return ! empty( $column['index'] ) && empty( $column['primary_key'] );
+			}
+		);
+
+		// The column list already ends with a comma. A primary key does not, so the
+		// first KEY needs a comma only when that primary key line is present.
+		$index_prefix = ! empty( $primary_keys ) ? ',' : '';
+		foreach ( array_keys( $indexes ) as $index_name ) {
+			$schema      .= "{$index_prefix}\nKEY {$index_name} ({$index_name})";
+			$index_prefix = ',';
+		}
+
 		$schema .= "\n) $charset_collate;";
 
 		return $schema;
