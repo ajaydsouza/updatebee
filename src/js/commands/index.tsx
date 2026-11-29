@@ -388,7 +388,7 @@ const UpdateCommands = () => {
 			) }
 			<ForceUpdatesModal
 				isOpen={ forceUpdatesOpen }
-				delayEnabled={ updatebeeCommands.delayEnabled }
+				delayEnabled={ 0 < delayUpdates }
 				ignoreAutomaticUpdaterDisabled={
 					updatebeeCommands.ignoreAutomaticUpdaterDisabled
 				}

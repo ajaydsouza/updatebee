@@ -1062,6 +1062,10 @@ class Functions {
 	/**
 	 * Whether an identical automatic log row already exists for an asset and version.
 	 *
+	 * An open batch only matches rows from that batch, so an earlier run does not
+	 * suppress a new record. Repeated checks in the same batch still deduplicate.
+	 * Outside a run, any matching row still counts.
+	 *
 	 * @param string $id          Plugin file or theme stylesheet.
 	 * @param string $type        plugin|theme.
 	 * @param string $status      update_status value.
@@ -1076,18 +1080,34 @@ class Functions {
 		}
 
 		$table_name = \esc_sql( Table_Logs::get_table_name() );
+		$batch_id   = Logs::current_batch_id();
 
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Deduplicating custom logs table.
-		$found = $wpdb->get_var(
-			$wpdb->prepare(
-				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is escaped with esc_sql.
-				"SELECT id FROM `{$table_name}` WHERE slug = %s AND update_type = %s AND update_status = %s AND to_version = %s LIMIT 1",
-				$id,
-				$type,
-				$status,
-				$new_version
-			)
-		);
+		if ( null !== $batch_id ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Deduplicating custom logs table.
+			$found = $wpdb->get_var(
+				$wpdb->prepare(
+					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is escaped with esc_sql.
+					"SELECT id FROM `{$table_name}` WHERE slug = %s AND update_type = %s AND update_status = %s AND to_version = %s AND batch_id = %s LIMIT 1",
+					$id,
+					$type,
+					$status,
+					$new_version,
+					$batch_id
+				)
+			);
+		} else {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Deduplicating custom logs table.
+			$found = $wpdb->get_var(
+				$wpdb->prepare(
+					// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is escaped with esc_sql.
+					"SELECT id FROM `{$table_name}` WHERE slug = %s AND update_type = %s AND update_status = %s AND to_version = %s LIMIT 1",
+					$id,
+					$type,
+					$status,
+					$new_version
+				)
+			);
+		}
 
 		return null !== $found;
 	}

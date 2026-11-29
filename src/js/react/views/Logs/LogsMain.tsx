@@ -524,6 +524,7 @@ const LogsMain = () => {
 	const visibleLogs = logs;
 
 	useEffect( () => {
+		let stale = false;
 		setIsLoading( true );
 
 		sendCommand< LogsPayload >( 'updatebee_retrieve_logs', {
@@ -537,6 +538,10 @@ const LogsMain = () => {
 			batch_id: batchId,
 		} )
 			.then( ( ajaxResponse ) => {
+				if ( stale ) {
+					return;
+				}
+
 				const payload = ajaxResponse.data.data;
 				const nextLogs = Array.isArray( payload.logs )
 					? payload.logs
@@ -550,12 +555,24 @@ const LogsMain = () => {
 				setIsLoaded( true );
 			} )
 			.catch( () => {
+				if ( stale ) {
+					return;
+				}
+
 				setIsError( true );
 				setIsLoaded( true );
 			} )
 			.finally( () => {
+				if ( stale ) {
+					return;
+				}
+
 				setIsLoading( false );
 			} );
+
+		return () => {
+			stale = true;
+		};
 	}, [ batchId, view ] );
 
 	if ( ! isLoaded ) {

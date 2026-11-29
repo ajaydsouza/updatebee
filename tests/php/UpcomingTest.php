@@ -244,8 +244,9 @@ class UpcomingTest extends TestCase {
 			array(
 				'delay_updates' => 2,
 			),
-			null,
-			$this->hello_stamp( $stamp, '1.1' )
+			$this->hello_offer( '1.1' ),
+			$this->hello_stamp( $stamp, '1.1' ),
+			$this->hello_plugin( '1.0' )
 		);
 		MonkeyFunctions\when( 'wp_get_scheduled_event' )->alias(
 			static function ( $hook ) use ( $next, $interval ) {
@@ -276,7 +277,7 @@ class UpcomingTest extends TestCase {
 					);
 				}
 
-				if ( 'updatebee_core_cron_schedule' === $key ) {
+				if ( 'updatebee_plugin_cron_schedule' === $key ) {
 					return array(
 						'schedule'  => 'daily',
 						'days_list' => array( 1 ),
@@ -307,6 +308,76 @@ class UpcomingTest extends TestCase {
 		$this->assertSame( 'waiting', $hello['Readiness'] );
 		$this->assertSame( $this->moment( $stamp + ( 2 * DAY_IN_SECONDS ) ), $hello['AvailableAt'] );
 		$this->assertSame( $this->moment( $installs ), $hello['InstallsAt'] );
+	}
+
+	/**
+	 * An offer that is otherwise ready waits when the next run is an excluded weekday.
+	 */
+	public function test_eligible_install_skips_an_excluded_weekday(): void {
+		$stamp    = time();
+		$next     = $stamp + HOUR_IN_SECONDS;
+		$interval = DAY_IN_SECONDS;
+		$this->stub_site_clock();
+		$this->stub_list_helpers(
+			array(),
+			$this->hello_offer( '1.1' ),
+			array(),
+			$this->hello_plugin( '1.0' )
+		);
+		MonkeyFunctions\when( 'wp_get_scheduled_event' )->alias(
+			static function ( $hook ) use ( $next, $interval ) {
+				if ( 'wp_version_check' !== $hook ) {
+					return false;
+				}
+
+				return (object) array(
+					'timestamp' => $next,
+					'interval'  => $interval,
+				);
+			}
+		);
+		MonkeyFunctions\when( 'get_site_option' )->alias(
+			static function ( $key, $default_value = false ) {
+				if ( 'updatebee_options' === $key ) {
+					return array();
+				}
+
+				if ( 'updatebee_plugin_cron_schedule' === $key ) {
+					return array(
+						'schedule'  => 'daily',
+						'days_list' => array( 1 ),
+					);
+				}
+
+				return $default_value;
+			}
+		);
+		$weekday_checks = 0;
+		MonkeyFunctions\when( 'get_date_from_gmt' )->alias(
+			static function ( $datetime, $format ) use ( &$weekday_checks ) {
+				unset( $datetime );
+
+				if ( 'w' !== $format ) {
+					return '';
+				}
+
+				++$weekday_checks;
+
+				return 1 === $weekday_checks ? '0' : '1';
+			}
+		);
+
+		$list  = Upcoming::get_list();
+		$hello = $this->row_by_id( $list, 'hello.php' );
+
+		$this->assertSame( 0, $list['eligible'] );
+		$this->assertSame( 'waiting', $hello['Readiness'] );
+		$this->assertNull( $hello['AvailableAt'] );
+		$this->assertSame( $this->moment( $next + DAY_IN_SECONDS ), $hello['InstallsAt'] );
+		$this->assertSame(
+			'Scheduled for ' . gmdate( 'Y-m-d H:i', $next + DAY_IN_SECONDS ),
+			$hello['Schedule']
+		);
 	}
 
 	/**

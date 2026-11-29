@@ -375,12 +375,30 @@ class Upcoming {
 					self::format_time( $eligible )
 				),
 				$eligible,
-				self::install_timestamp_at_or_after( $eligible, $run )
+				self::install_timestamp_at_or_after( $eligible, $run, $type )
 			);
 		}
 
 		if ( null === $run ) {
 			return self::schedule_result( 'unscheduled', __( 'Not scheduled', 'updatebee' ) );
+		}
+
+		$install_at = self::next_allowed_weekday( $run, self::scheduled_install_interval(), $type );
+		if ( null === $install_at ) {
+			return self::schedule_result( 'unscheduled', __( 'Not scheduled', 'updatebee' ) );
+		}
+
+		if ( $install_at !== $run ) {
+			return self::schedule_result(
+				'waiting',
+				sprintf(
+					/* translators: %s: date and time of the next permitted automatic install. */
+					__( 'Scheduled for %s', 'updatebee' ),
+					self::format_time( $install_at )
+				),
+				null,
+				$install_at
+			);
 		}
 
 		return self::schedule_result(
@@ -416,20 +434,22 @@ class Upcoming {
 	/**
 	 * Next automatic install at or after a delay expires.
 	 *
-	 * Steps forward by the core check's interval, then skips weekdays the core
-	 * schedule excludes. A delay that ends before the next check uses that check.
+	 * Steps forward by the core check's interval, then skips weekdays the asset
+	 * schedule excludes. A delay that ends before the next check uses that check
+	 * when the check falls on an allowed weekday.
 	 *
 	 * @param int      $after    Unix time when the item may install.
 	 * @param int|null $next_run Next wp_version_check timestamp.
+	 * @param string   $type     plugin or theme.
 	 * @return int|null Install timestamp, or null when it cannot be projected.
 	 */
-	private static function install_timestamp_at_or_after( int $after, ?int $next_run ): ?int {
+	private static function install_timestamp_at_or_after( int $after, ?int $next_run, string $type ): ?int {
 		if ( null === $next_run ) {
 			return null;
 		}
 
 		if ( $after <= $next_run ) {
-			return $next_run;
+			return self::next_allowed_weekday( $next_run, self::scheduled_install_interval(), $type );
 		}
 
 		$interval = self::scheduled_install_interval();
@@ -440,7 +460,7 @@ class Upcoming {
 		$steps     = (int) ceil( ( $after - $next_run ) / $interval );
 		$timestamp = $next_run + ( max( 1, $steps ) * $interval );
 
-		return self::next_allowed_weekday( $timestamp, $interval );
+		return self::next_allowed_weekday( $timestamp, $interval, $type );
 	}
 
 	/**
@@ -459,14 +479,15 @@ class Upcoming {
 	}
 
 	/**
-	 * Move a timestamp onto a weekday the core schedule allows.
+	 * Move a timestamp onto a weekday the asset schedule allows.
 	 *
-	 * @param int $timestamp Candidate install timestamp.
-	 * @param int $interval  Seconds between cron occurrences.
+	 * @param int    $timestamp Candidate install timestamp.
+	 * @param int    $interval  Seconds between cron occurrences.
+	 * @param string $type      plugin or theme.
 	 * @return int|null Allowed timestamp, or null when none is found within the step cap.
 	 */
-	private static function next_allowed_weekday( int $timestamp, int $interval ): ?int {
-		$allowed = self::allowed_install_days();
+	private static function next_allowed_weekday( int $timestamp, int $interval, string $type ): ?int {
+		$allowed = self::allowed_install_days( $type );
 		if ( null === $allowed ) {
 			return $timestamp;
 		}
@@ -491,15 +512,18 @@ class Upcoming {
 	}
 
 	/**
-	 * Weekdays the core schedule allows automatic installs.
+	 * Weekdays the asset schedule allows automatic installs.
 	 *
-	 * Null when every weekday is allowed, including schedules that do not use a day list.
-	 * Days are numbered 1 (Sunday) through 7 (Saturday). A daily schedule stores the days to skip.
+	 * Plugins use the plugin schedule and themes use the theme schedule, matching
+	 * the updater's weekday policy. Null when every weekday is allowed, including
+	 * schedules that do not use a day list. Days are numbered 1 (Sunday) through
+	 * 7 (Saturday). A daily schedule stores the days to skip.
 	 *
+	 * @param string $type plugin or theme.
 	 * @return int[]|null Allowed days, or null when none are excluded.
 	 */
-	private static function allowed_install_days(): ?array {
-		$options  = Updates_Cron::get_cron_options( Updates_Cron::CONTEXT_CORE );
+	private static function allowed_install_days( string $type ): ?array {
+		$options  = Updates_Cron::get_cron_options( self::cron_context_for_type( $type ) );
 		$schedule = isset( $options['schedule'] ) ? (string) $options['schedule'] : '';
 		if ( ! Days_Schedule::schedule_uses_weekdays( $schedule ) ) {
 			return null;
@@ -523,6 +547,20 @@ class Upcoming {
 		}
 
 		return $allowed;
+	}
+
+	/**
+	 * Cron context whose weekday policy applies to an asset.
+	 *
+	 * @param string $type plugin or theme.
+	 * @return string plugins or themes.
+	 */
+	private static function cron_context_for_type( string $type ): string {
+		if ( 'theme' === $type ) {
+			return Updates_Cron::CONTEXT_THEMES;
+		}
+
+		return Updates_Cron::CONTEXT_PLUGINS;
 	}
 
 	/**

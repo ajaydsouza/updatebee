@@ -452,6 +452,7 @@ const UpcomingUpdates = () => {
 	const [ lastRun, setLastRun ] = useState< LastRun | null >( null );
 	const [ isResultsOpen, setIsResultsOpen ] = useState( false );
 	const [ delayUpdates, setDelayUpdates ] = useState( 0 );
+	const saveVersionRef = useRef( 0 );
 	const [ isLoading, setIsLoading ] = useState( true );
 	const [ isError, setIsError ] = useState( false );
 	const [ isBusy, setIsBusy ] = useState( false );
@@ -551,6 +552,7 @@ const UpcomingUpdates = () => {
 	);
 
 	const loadItems = useCallback( () => {
+		const version = saveVersionRef.current;
 		setIsLoading( true );
 		setIsError( false );
 
@@ -561,13 +563,24 @@ const UpcomingUpdates = () => {
 			}
 		)
 			.then( ( response ) => {
+				if ( version !== saveVersionRef.current ) {
+					return;
+				}
+
 				applyPayload( response.data.data );
 			} )
 			.catch( () => {
+				if ( version !== saveVersionRef.current ) {
+					return;
+				}
+
 				setIsError( true );
 			} )
 			.finally( () => {
 				setIsLoading( false );
+				if ( version !== saveVersionRef.current ) {
+					setIsError( false );
+				}
 			} );
 	}, [ applyPayload ] );
 
@@ -601,6 +614,7 @@ const UpcomingUpdates = () => {
 			} )
 				.then( ( response ) => {
 					const payload = response.data.data;
+					saveVersionRef.current += 1;
 					applyPayload( payload );
 					setIsDelayModalOpen( false );
 					showNotice(
@@ -645,6 +659,7 @@ const UpcomingUpdates = () => {
 				return;
 			}
 
+			saveVersionRef.current += 1;
 			applyPayload( detail );
 		};
 
