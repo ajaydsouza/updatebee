@@ -14,6 +14,7 @@ interface UpdateBeeUpcoming {
 	saveDelayNonce: string;
 	refreshNonce: string;
 	schedulesUrl: string;
+	logsUrl: string;
 	showSchedules: boolean;
 }
 

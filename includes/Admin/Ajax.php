@@ -1163,6 +1163,9 @@ class Ajax {
 			$mapped_filters[ $mapped_key ] = $value;
 		}
 
+		$batch_raw = isset( $_POST['batch_id'] ) ? sanitize_text_field( wp_unslash( $_POST['batch_id'] ) ) : '';
+		$batch_id  = Table_Logs::sanitize_batch_id( $batch_raw );
+
 		$result = Table_Logs::get_logs_paginated(
 			array(
 				'page'           => $page,
@@ -1171,6 +1174,7 @@ class Ajax {
 				'sort_direction' => $sort_direction,
 				'search'         => $search,
 				'filters'        => $mapped_filters,
+				'batch_id'       => is_string( $batch_id ) ? $batch_id : '',
 			)
 		);
 

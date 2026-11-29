@@ -1,8 +1,9 @@
 /**
  * Results from the latest logged update batch.
  */
-import { Modal } from '@wordpress/components';
+import { Button, Modal } from '@wordpress/components';
 import { __ } from '@wordpress/i18n';
+import { logsUrlForBatch } from '../../../utils/batch-param';
 
 export type UpcomingRunResult =
 	'success' | 'failure' | 'skipped' | 'delayed' | 'patches';
@@ -18,6 +19,8 @@ export type UpcomingRunResultItem = {
 type UpcomingRunResultsModalProps = {
 	isOpen: boolean;
 	items: UpcomingRunResultItem[];
+	logsUrl: string;
+	batchId: string;
 	onClose: () => void;
 };
 
@@ -79,11 +82,13 @@ const resultClassName = ( result: UpcomingRunResult ): string => {
  * @param props Modal state and batch rows.
  */
 const UpcomingRunResultsModal = ( props: UpcomingRunResultsModalProps ) => {
-	const { isOpen, items, onClose } = props;
+	const { isOpen, items, logsUrl, batchId, onClose } = props;
 
 	if ( ! isOpen ) {
 		return null;
 	}
+
+	const logsHref = logsUrlForBatch( logsUrl, batchId );
 
 	return (
 		<Modal
@@ -121,6 +126,13 @@ const UpcomingRunResultsModal = ( props: UpcomingRunResultsModalProps ) => {
 					} ) }
 				</tbody>
 			</table>
+			{ '' !== logsHref && (
+				<div className="updatebee-upcoming-results-footer">
+					<Button variant="secondary" href={ logsHref }>
+						{ __( 'View logs', 'updatebee' ) }
+					</Button>
+				</div>
+			) }
 		</Modal>
 	);
 };

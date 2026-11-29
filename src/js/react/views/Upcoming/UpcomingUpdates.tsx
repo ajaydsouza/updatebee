@@ -25,6 +25,7 @@ import {
 import ChangelogModal from '../../components/ChangelogModal';
 import DelayUpdatesModal from '../../components/DelayUpdatesModal';
 import FloatingNotice from '../../components/FloatingNotice';
+import { isBatchId } from '../../../utils/batch-param';
 import sendCommand from '../../../utils/SendCommand';
 import { DATAVIEWS_STORAGE_KEYS } from '../../../utils/dataviews-view-storage';
 import { ErrorFallback } from '../../components/ErrorBoundary';
@@ -90,6 +91,7 @@ type LastRun = RunMoment & {
 	successful: number;
 	failed: number;
 	skipped: number;
+	batch_id: string;
 	items: UpcomingRunResultItem[];
 };
 
@@ -371,11 +373,15 @@ const normalizeLastRun = ( value: unknown ): LastRun | null => {
 		return null;
 	}
 
+	const batchId =
+		'string' === typeof candidate.batch_id ? candidate.batch_id : '';
+
 	return {
 		...moment,
 		successful: normalizeDays( candidate.successful ),
 		failed: normalizeDays( candidate.failed ),
 		skipped: normalizeDays( candidate.skipped ),
+		batch_id: isBatchId( batchId ) ? batchId : '',
 		items,
 	};
 };
@@ -1017,6 +1023,8 @@ const UpcomingUpdates = () => {
 			<UpcomingRunResultsModal
 				isOpen={ isResultsOpen }
 				items={ lastRun?.items ?? [] }
+				logsUrl={ updatebeeUpcoming.logsUrl }
+				batchId={ lastRun?.batch_id ?? '' }
 				onClose={ () => {
 					setIsResultsOpen( false );
 				} }

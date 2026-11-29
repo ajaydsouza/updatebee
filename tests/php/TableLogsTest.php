@@ -384,6 +384,104 @@ class TableLogsTest extends TestCase {
 	}
 
 	/**
+	 * A valid batch id narrows the page, and an invalid id does not.
+	 */
+	public function test_get_logs_paginated_filters_by_a_valid_batch_id(): void {
+		$this->stub_table_helpers();
+		MonkeyFunctions\when( 'wp_is_uuid' )->alias(
+			static function ( $value, $version = null ) {
+				unset( $version );
+
+				return is_string( $value ) && (bool) preg_match(
+					'/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i',
+					$value
+				);
+			}
+		);
+
+		$wpdb = new class() {
+			/**
+			 * Table prefix.
+			 *
+			 * @var string
+			 */
+			public $base_prefix = 'wp_';
+
+			/**
+			 * Last SQL query.
+			 *
+			 * @var string
+			 */
+			public $query_ran = '';
+
+			/**
+			 * Mock prepare.
+			 *
+			 * @param string $query Query.
+			 * @param mixed  ...$args Args.
+			 * @return string
+			 */
+			public function prepare( $query, ...$args ) {
+				if ( isset( $args[0] ) && is_array( $args[0] ) && 1 === count( $args ) ) {
+					$args = $args[0];
+				}
+
+				foreach ( $args as $arg ) {
+					if ( is_int( $arg ) ) {
+						$query = preg_replace( '/%d/', (string) $arg, $query, 1 );
+						continue;
+					}
+
+					$query = preg_replace( '/%s/', "'" . $arg . "'", $query, 1 );
+				}
+
+				return $query;
+			}
+
+			/**
+			 * Mock get_var.
+			 *
+			 * @param string $query Query.
+			 * @return int
+			 */
+			public function get_var( $query ) {
+				$this->query_ran = $query;
+				return 0;
+			}
+
+			/**
+			 * Mock get_results.
+			 *
+			 * @param string $query Query.
+			 * @return array<int, array<string, mixed>>
+			 */
+			public function get_results( $query ) {
+				$this->query_ran = $query;
+				return array();
+			}
+		};
+
+		$this->set_mock_wpdb( $wpdb );
+
+		$batch_id = '11111111-1111-4111-8111-111111111111';
+		Table_Logs::get_logs_paginated(
+			array(
+				'batch_id' => $batch_id,
+			)
+		);
+
+		$this->assertStringContainsString( "batch_id = '" . $batch_id . "'", $wpdb->query_ran );
+
+		Table_Logs::get_logs_paginated(
+			array(
+				'batch_id' => 'not-a-uuid',
+			)
+		);
+
+		$this->assertStringNotContainsString( 'batch_id =', $wpdb->query_ran );
+	}
+
+	/**
 	 * Paginated logs and exports accept the security status filter.
 	 */
 	public function test_log_queries_accept_security_status_filter(): void {

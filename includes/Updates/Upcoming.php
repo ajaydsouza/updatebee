@@ -599,12 +599,15 @@ class Upcoming {
 		$stored = isset( $batch['date'] ) ? (string) $batch['date'] : '';
 		$items  = isset( $batch['items'] ) && is_array( $batch['items'] ) ? $batch['items'] : array();
 
+		$batch_id = isset( $batch['batch_id'] ) ? Table_Logs::sanitize_batch_id( $batch['batch_id'] ) : null;
+
 		return array(
 			'date'       => self::format_mysql_local( $stored, 'date_format', 'F j, Y' ),
 			'time'       => self::format_mysql_local( $stored, 'time_format', 'g:i a' ),
 			'successful' => isset( $batch['successful'] ) ? absint( $batch['successful'] ) : 0,
 			'failed'     => isset( $batch['failed'] ) ? absint( $batch['failed'] ) : 0,
 			'skipped'    => isset( $batch['skipped'] ) ? absint( $batch['skipped'] ) : 0,
+			'batch_id'   => is_string( $batch_id ) ? $batch_id : '',
 			'items'      => $items,
 		);
 	}

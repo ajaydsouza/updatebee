@@ -264,6 +264,7 @@ class Table_Logs extends Tables {
 			'sort_direction' => 'desc',
 			'search'         => '',
 			'filters'        => array(),
+			'batch_id'       => '',
 		);
 
 		$args = wp_parse_args( $args, $defaults );
@@ -303,6 +304,16 @@ class Table_Logs extends Tables {
 				$where[]  = "{$column} = %s";
 				$values[] = $filters[ $column ];
 			}
+		}
+
+		$batch_id = '';
+		if ( isset( $args['batch_id'] ) && is_string( $args['batch_id'] ) && '' !== $args['batch_id'] ) {
+			$sanitized = self::sanitize_batch_id( $args['batch_id'] );
+			$batch_id  = is_string( $sanitized ) ? $sanitized : '';
+		}
+		if ( '' !== $batch_id ) {
+			$where[]  = 'batch_id = %s';
+			$values[] = $batch_id;
 		}
 
 		$where_sql = implode( ' AND ', $where );
