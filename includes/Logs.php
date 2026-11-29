@@ -68,12 +68,25 @@ class Logs {
 	private static $batch_owner = null;
 
 	/**
+	 * Whether the wp_maybe_auto_update action opened the current automatic batch.
+	 *
+	 * Force updates open the batch before calling wp_maybe_auto_update() directly.
+	 * That call is not inside the action, so wp_version_check() fires the action
+	 * again. The action may close only a batch it opened.
+	 *
+	 * @var bool
+	 */
+	private static $automatic_action_owns_batch = false;
+
+	/**
 	 * Class runner.
 	 */
 	public function run(): void {
 		register_shutdown_function( array( $this, 'perform_shutdown_task' ) );
 
 		// Core runs the updater at priority 10. Open the batch first and close it after that callback returns.
+		// A direct call, used by force updates, is not inside the action, so wp_version_check() fires the
+		// action again and its closing hook must not drop the UUID before the outer run logs its results.
 		add_action( 'wp_maybe_auto_update', array( self::class, 'begin_automatic_batch' ), 0 );
 		add_action( 'wp_maybe_auto_update', array( self::class, 'end_automatic_batch' ), 11 );
 
@@ -328,15 +341,26 @@ class Logs {
 
 	/**
 	 * Open the batch for one automatic update run.
+	 *
+	 * When a batch is already open, this action did not start it and must not close it.
 	 */
 	public static function begin_automatic_batch(): void {
+		$already_open = is_string( self::$batch_id ) && '' !== self::$batch_id && 'automatic' === self::$batch_owner;
 		self::begin_batch( 'automatic' );
+		if ( ! $already_open ) {
+			self::$automatic_action_owns_batch = true;
+		}
 	}
 
 	/**
-	 * Close the automatic update run.
+	 * Close the automatic update run when this action opened it.
 	 */
 	public static function end_automatic_batch(): void {
+		if ( ! self::$automatic_action_owns_batch ) {
+			return;
+		}
+
+		self::$automatic_action_owns_batch = false;
 		self::end_batch( 'automatic' );
 	}
 
@@ -369,8 +393,9 @@ class Logs {
 			return;
 		}
 
-		self::$batch_id    = null;
-		self::$batch_owner = null;
+		self::$batch_id                    = null;
+		self::$batch_owner                 = null;
+		self::$automatic_action_owns_batch = false;
 	}
 
 	/**

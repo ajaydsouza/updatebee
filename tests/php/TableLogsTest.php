@@ -502,4 +502,183 @@ class TableLogsTest extends TestCase {
 		$this->assertStringContainsString( "\nKEY batch_id (batch_id)", $schema );
 		$this->assertStringNotContainsString( 'UNIQUE KEY batch_id', $schema );
 	}
+
+	/**
+	 * The latest install batch ignores a newer batch that only skipped or delayed updates.
+	 */
+	public function test_latest_outcome_batch_skips_a_newer_skipped_only_batch(): void {
+		$this->stub_table_helpers();
+		MonkeyFunctions\when( 'wp_is_uuid' )->alias(
+			static function ( $value, $version = null ) {
+				unset( $version );
+
+				return is_string( $value ) && (bool) preg_match(
+					'/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i',
+					$value
+				);
+			}
+		);
+
+		$outcome = '11111111-1111-4111-8111-111111111111';
+		$skipped = '22222222-2222-4222-8222-222222222222';
+		$wpdb    = new class( $outcome, $skipped ) {
+			/**
+			 * Table prefix.
+			 *
+			 * @var string
+			 */
+			public $base_prefix = 'wp_';
+
+			/**
+			 * Queries sent to the database.
+			 *
+			 * @var array<int, string>
+			 */
+			public $queries = array();
+
+			/**
+			 * Batch that contains an install outcome.
+			 *
+			 * @var string
+			 */
+			private $outcome;
+
+			/**
+			 * Newer batch that never installed anything.
+			 *
+			 * @var string
+			 */
+			private $skipped;
+
+			/**
+			 * Constructor.
+			 *
+			 * @param string $outcome Outcome batch ID.
+			 * @param string $skipped Skipped batch ID.
+			 */
+			public function __construct( string $outcome, string $skipped ) {
+				$this->outcome = $outcome;
+				$this->skipped = $skipped;
+			}
+
+			/**
+			 * Mock wpdb prepare.
+			 *
+			 * @param string $query Query.
+			 * @param mixed  ...$args Args.
+			 * @return string
+			 */
+			public function prepare( $query, ...$args ) {
+				if ( isset( $args[0] ) && is_array( $args[0] ) && 1 === count( $args ) ) {
+					$args = $args[0];
+				}
+
+				foreach ( $args as $arg ) {
+					if ( is_int( $arg ) ) {
+						$query = preg_replace( '/%d/', (string) $arg, $query, 1 );
+						continue;
+					}
+
+					$query = preg_replace( '/%s/', "'" . $arg . "'", $query, 1 );
+				}
+
+				return $query;
+			}
+
+			/**
+			 * Return the outcome batch only when the query asks for install statuses.
+			 *
+			 * @param string $query Query.
+			 * @return string
+			 */
+			public function get_var( $query ) {
+				$this->queries[] = $query;
+				foreach ( array( 'success', 'security', 'failure', 'fatal', 'rollback' ) as $status ) {
+					if ( ! str_contains( $query, "'" . $status . "'" ) ) {
+						return $this->skipped;
+					}
+				}
+
+				return $this->outcome;
+			}
+
+			/**
+			 * Return outcome rows only for the outcome batch.
+			 *
+			 * @param string $query Query.
+			 * @return array<int, array<string, mixed>>
+			 */
+			public function get_results( $query ) {
+				$this->queries[] = $query;
+				if ( ! str_contains( $query, "'" . $this->outcome . "'" ) ) {
+					return array(
+						array(
+							'name'          => 'Skipped Plugin',
+							'from_version'  => '1.0.0',
+							'to_version'    => '1.1.0',
+							'update_type'   => 'plugin',
+							'update_status' => 'skipped',
+							'date'          => '2026-11-28 04:30:00',
+						),
+					);
+				}
+
+				return array(
+					array(
+						'name'          => 'Hello Dolly',
+						'from_version'  => '1.0.0',
+						'to_version'    => '1.1.0',
+						'update_type'   => 'plugin',
+						'update_status' => 'success',
+						'date'          => '2026-11-28 03:15:00',
+					),
+					array(
+						'name'          => 'Akismet',
+						'from_version'  => '5.0',
+						'to_version'    => '5.1',
+						'update_type'   => 'plugin',
+						'update_status' => 'failure',
+						'date'          => '2026-11-28 03:16:00',
+					),
+					array(
+						'name'          => 'WordPress',
+						'from_version'  => '6.7',
+						'to_version'    => '6.7.1',
+						'update_type'   => 'core',
+						'update_status' => 'security',
+						'date'          => '2026-11-28 03:17:00',
+					),
+					array(
+						'name'          => 'Waiting Plugin',
+						'from_version'  => '2.0.0',
+						'to_version'    => '2.1.0',
+						'update_type'   => 'plugin',
+						'update_status' => 'delayed',
+						'date'          => '2026-11-28 04:00:00',
+					),
+				);
+			}
+		};
+		$this->set_mock_wpdb( $wpdb );
+
+		$batch = Table_Logs::get_latest_outcome_batch();
+
+		$this->assertIsArray( $batch );
+		$this->assertSame( $outcome, $batch['batch_id'] );
+		$this->assertSame( '2026-11-28 03:17:00', $batch['date'] );
+		$this->assertSame( 2, $batch['successful'] );
+		$this->assertSame( 1, $batch['failed'] );
+		$this->assertSame(
+			array( 'Hello Dolly', 'Akismet', 'WordPress' ),
+			array_column( $batch['items'], 'name' )
+		);
+		$this->assertSame(
+			array( 'success', 'failure', 'success' ),
+			array_column( $batch['items'], 'result' )
+		);
+		$this->assertStringContainsString( 'ORDER BY id DESC LIMIT 1', $wpdb->queries[0] );
+		$this->assertStringNotContainsString( $skipped, $wpdb->queries[0] );
+		$this->assertStringContainsString( "batch_id = '" . $outcome . "'", $wpdb->queries[1] );
+		$this->assertStringContainsString( 'ORDER BY id ASC', $wpdb->queries[1] );
+	}
 }

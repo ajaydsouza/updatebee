@@ -814,6 +814,33 @@ class LogsTest extends TestCase {
 	}
 
 	/**
+	 * The action that wp_version_check fires during a force run does not close the outer batch.
+	 */
+	public function test_nested_automatic_end_keeps_the_force_update_batch_open(): void {
+		$this->stub_log_helpers();
+		$this->stub_batch_uuids(
+			array(
+				'11111111-1111-4111-8111-111111111111',
+				'22222222-2222-4222-8222-222222222222',
+			)
+		);
+
+		$wpdb = $this->create_recording_wpdb();
+		$this->set_mock_wpdb( $wpdb );
+
+		$logs     = new Logs();
+		$batch_id = Logs::begin_batch( 'automatic' );
+		Logs::begin_automatic_batch();
+		Logs::end_automatic_batch();
+		$logs->insert_log( 'Akismet', 'akismet', 0, '5.7', '5.7.2', 'automatic', 'plugin', 'success', '' );
+		Logs::end_batch( 'automatic' );
+
+		$this->assertSame( '11111111-1111-4111-8111-111111111111', $batch_id );
+		$this->assertNull( Logs::current_batch_id() );
+		$this->assertSame( $batch_id, $wpdb->inserted_rows[0]['batch_id'] );
+	}
+
+	/**
 	 * Closing a manual run leaves an automatic batch in place.
 	 */
 	public function test_ending_a_manual_batch_leaves_the_automatic_batch_open(): void {

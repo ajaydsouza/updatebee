@@ -373,6 +373,116 @@ class Table_Logs extends Tables {
 	}
 
 	/**
+	 * Statuses that mean an update was installed or attempted.
+	 *
+	 * @var array<int, string>
+	 */
+	private const OUTCOME_STATUSES = array( 'success', 'security', 'failure', 'fatal', 'rollback' );
+
+	/**
+	 * Statuses counted as a successful install.
+	 *
+	 * @var array<int, string>
+	 */
+	private const SUCCESS_STATUSES = array( 'success', 'security' );
+
+	/**
+	 * Newest batch that installed or failed an update, with normalized rows.
+	 *
+	 * Skipped, delayed, and blocked rows are left out. A newer batch that only
+	 * recorded those rows does not hide an earlier install.
+	 *
+	 * @return array<string, mixed>|null Batch summary, or null when none exists.
+	 */
+	public static function get_latest_outcome_batch(): ?array {
+		global $wpdb;
+
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'prepare' ) ) {
+			return null;
+		}
+
+		if ( ! method_exists( $wpdb, 'get_var' ) || ! method_exists( $wpdb, 'get_results' ) ) {
+			return null;
+		}
+
+		$table_name   = \esc_sql( static::get_table_name() );
+		$placeholders = implode( ', ', array_fill( 0, count( self::OUTCOME_STATUSES ), '%s' ) );
+
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name escaped with esc_sql; statuses are a fixed list.
+		$batch_id = $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT batch_id FROM `{$table_name}` WHERE batch_id IS NOT NULL AND update_status IN ({$placeholders}) ORDER BY id DESC LIMIT 1",
+				self::OUTCOME_STATUSES
+			)
+		);
+		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter
+
+		if ( ! is_string( $batch_id ) || ! wp_is_uuid( $batch_id, 4 ) ) {
+			return null;
+		}
+
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name escaped with esc_sql; statuses are a fixed list.
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT name, from_version, to_version, update_type, update_status, date FROM `{$table_name}` WHERE batch_id = %s AND update_status IN ({$placeholders}) ORDER BY id ASC",
+				array_merge( array( $batch_id ), self::OUTCOME_STATUSES )
+			),
+			ARRAY_A
+		);
+		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter
+
+		if ( empty( $rows ) || ! is_array( $rows ) ) {
+			return null;
+		}
+
+		$items      = array();
+		$successful = 0;
+		$failed     = 0;
+		$date       = '';
+
+		foreach ( $rows as $row ) {
+			if ( ! is_array( $row ) ) {
+				continue;
+			}
+
+			$status = isset( $row['update_status'] ) ? (string) $row['update_status'] : '';
+			if ( in_array( $status, self::SUCCESS_STATUSES, true ) ) {
+				$result = 'success';
+				++$successful;
+			} elseif ( in_array( $status, array( 'failure', 'fatal', 'rollback' ), true ) ) {
+				$result = 'failure';
+				++$failed;
+			} else {
+				continue;
+			}
+
+			$items[] = array(
+				'name'         => isset( $row['name'] ) ? (string) $row['name'] : '',
+				'from_version' => isset( $row['from_version'] ) ? (string) $row['from_version'] : '',
+				'to_version'   => isset( $row['to_version'] ) ? (string) $row['to_version'] : '',
+				'update_type'  => isset( $row['update_type'] ) ? (string) $row['update_type'] : '',
+				'result'       => $result,
+			);
+
+			if ( isset( $row['date'] ) && is_string( $row['date'] ) && '' !== $row['date'] ) {
+				$date = $row['date'];
+			}
+		}
+
+		if ( empty( $items ) ) {
+			return null;
+		}
+
+		return array(
+			'batch_id'   => $batch_id,
+			'date'       => $date,
+			'successful' => $successful,
+			'failed'     => $failed,
+			'items'      => $items,
+		);
+	}
+
+	/**
 	 * Delete all log rows.
 	 *
 	 * @return bool True when the query succeeds.

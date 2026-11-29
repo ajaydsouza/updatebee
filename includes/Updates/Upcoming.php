@@ -15,6 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 use UpdateBee\Emails\Available_Updates;
 use UpdateBee\Functions;
 use UpdateBee\Options;
+use UpdateBee\Tables\Table_Logs;
 
 /**
  * Build the upcoming-updates list.
@@ -48,10 +49,25 @@ class Upcoming {
 			}
 		);
 
+		$eligible = 0;
+		$waiting  = 0;
+		foreach ( $rows as $index => $row ) {
+			$bucket = isset( $row['Readiness'] ) ? (string) $row['Readiness'] : '';
+			if ( 'eligible' === $bucket ) {
+				++$eligible;
+			} elseif ( 'waiting' === $bucket ) {
+				++$waiting;
+			}
+			unset( $rows[ $index ]['Readiness'] );
+		}
+
 		return array(
-			'items'          => $rows,
-			'next_run_label' => self::next_install_label( $next_run ),
-			'delay_updates'  => absint( Options::get_options( 'delay_updates' ) ),
+			'items'         => $rows,
+			'next_run'      => self::next_run_payload( $next_run ),
+			'eligible'      => $eligible,
+			'waiting'       => $waiting,
+			'last_run'      => self::last_run_payload(),
+			'delay_updates' => absint( Options::get_options( 'delay_updates' ) ),
 		);
 	}
 
@@ -190,7 +206,7 @@ class Upcoming {
 		$to_version       = isset( $offer['new_version'] ) ? (string) $offer['new_version'] : '';
 		$has_package      = ! empty( $offer['has_package'] );
 		$skipped          = Skip_Version::is_skipped( $type, $id, $to_version );
-		$schedule         = self::schedule_label( $type, $id, $from_version, $offer, $blocked, $skipped, $next_run );
+		$schedule         = self::schedule_decision( $type, $id, $from_version, $offer, $blocked, $skipped, $next_run );
 		$has_changelog    = 'theme' === $type ? Changelog::theme_is_available( $id ) : Changelog::plugin_is_available( $id );
 		$changelog_action = 'theme' === $type ? 'updatebee-theme-changelog-' . $id : 'updatebee-plugin-changelog-' . $id;
 
@@ -210,7 +226,8 @@ class Upcoming {
 			'TypeLabel'      => $type_label,
 			'FromVersion'    => $from_version,
 			'ToVersion'      => $to_version,
-			'Schedule'       => $schedule,
+			'Schedule'       => $schedule['label'],
+			'Readiness'      => $schedule['bucket'],
 			'Status'         => $status,
 			'HasPackage'     => $has_package,
 			'FullyBlocked'   => $fully,
@@ -305,7 +322,7 @@ class Upcoming {
 	}
 
 	/**
-	 * Schedule column label.
+	 * Schedule column label and whether the row installs on the next run.
 	 *
 	 * @param string               $type         plugin or theme.
 	 * @param string               $id           Plugin file or theme stylesheet.
@@ -314,36 +331,57 @@ class Upcoming {
 	 * @param bool                 $blocked      Item is blocked.
 	 * @param bool                 $skipped      This version is skipped.
 	 * @param int|null             $next_run     Next automatic install timestamp.
-	 * @return string Label.
+	 * @return array{bucket: string, label: string} Readiness bucket and column label.
 	 */
-	private static function schedule_label( string $type, string $id, string $from_version, array $offer, bool $blocked, bool $skipped, ?int $next_run ): string {
+	private static function schedule_decision( string $type, string $id, string $from_version, array $offer, bool $blocked, bool $skipped, ?int $next_run ): array {
 		if ( $blocked ) {
-			return __( 'Blocked', 'updatebee' );
+			return array(
+				'bucket' => 'blocked',
+				'label'  => __( 'Blocked', 'updatebee' ),
+			);
 		}
 
 		if ( $skipped ) {
-			return __( 'Skipped', 'updatebee' );
+			return array(
+				'bucket' => 'skipped',
+				'label'  => __( 'Skipped', 'updatebee' ),
+			);
 		}
 
 		if ( self::is_version_controlled( $type, $id ) ) {
-			return __( 'Version controlled', 'updatebee' );
+			return array(
+				'bucket' => 'version_controlled',
+				'label'  => __( 'Version controlled', 'updatebee' ),
+			);
 		}
 
 		if ( self::held_by_patch_policy( $type, $id, $from_version, $offer ) ) {
-			return __( 'Held by patch-only policy', 'updatebee' );
+			return array(
+				'bucket' => 'patch_held',
+				'label'  => __( 'Held by patch-only policy', 'updatebee' ),
+			);
 		}
 
 		$run      = $next_run;
 		$eligible = Delay_Updates::get_instance()->eligible_timestamp( $type, $id );
 		if ( null !== $eligible && ( null === $run || $eligible > $run ) ) {
-			$run = $eligible;
+			return array(
+				'bucket' => 'waiting',
+				'label'  => self::format_time( $eligible ),
+			);
 		}
 
 		if ( null === $run ) {
-			return __( 'Not scheduled', 'updatebee' );
+			return array(
+				'bucket' => 'unscheduled',
+				'label'  => __( 'Not scheduled', 'updatebee' ),
+			);
 		}
 
-		return self::format_time( $run );
+		return array(
+			'bucket' => 'eligible',
+			'label'  => self::format_time( $run ),
+		);
 	}
 
 	/**
@@ -362,21 +400,90 @@ class Upcoming {
 	}
 
 	/**
-	 * Header sentence for the next automatic install.
+	 * Date and time for the next automatic install.
 	 *
 	 * @param int|null $timestamp Next install timestamp.
-	 * @return string Label.
+	 * @return array{date: string, time: string}|null Parts, or null when unscheduled.
 	 */
-	private static function next_install_label( ?int $timestamp ): string {
+	private static function next_run_payload( ?int $timestamp ): ?array {
 		if ( null === $timestamp ) {
-			return __( 'Automatic installs are not scheduled.', 'updatebee' );
+			return null;
 		}
 
-		return sprintf(
-			/* translators: %s: date and time of the next automatic install. */
-			__( 'Next automatic install: %s', 'updatebee' ),
-			self::format_time( $timestamp )
+		return array(
+			'date' => self::format_part( 'date_format', 'F j, Y', $timestamp ),
+			'time' => self::format_part( 'time_format', 'g:i a', $timestamp ),
 		);
+	}
+
+	/**
+	 * Newest logged install, with each row marked success or failure.
+	 *
+	 * Log dates are stored with current_time( 'mysql' ), which is already in
+	 * the site timezone. mysql2date() formats that value through wp_date().
+	 * mysql2date( 'U' ) adds the offset a second time, so it is not used here.
+	 *
+	 * @return array<string, mixed>|null Summary, or null when no install batch exists.
+	 */
+	private static function last_run_payload(): ?array {
+		$batch = Table_Logs::get_latest_outcome_batch();
+		if ( null === $batch ) {
+			return null;
+		}
+
+		$stored = isset( $batch['date'] ) ? (string) $batch['date'] : '';
+		$items  = isset( $batch['items'] ) && is_array( $batch['items'] ) ? $batch['items'] : array();
+
+		return array(
+			'date'       => self::format_mysql_local( $stored, 'date_format', 'F j, Y' ),
+			'time'       => self::format_mysql_local( $stored, 'time_format', 'g:i a' ),
+			'successful' => isset( $batch['successful'] ) ? absint( $batch['successful'] ) : 0,
+			'failed'     => isset( $batch['failed'] ) ? absint( $batch['failed'] ) : 0,
+			'items'      => $items,
+		);
+	}
+
+	/**
+	 * Format one part of a Unix timestamp in the site timezone.
+	 *
+	 * @param string $option   date_format or time_format.
+	 * @param string $fallback Format used when the option is empty.
+	 * @param int    $timestamp Unix timestamp.
+	 * @return string Formatted part.
+	 */
+	private static function format_part( string $option, string $fallback, int $timestamp ): string {
+		$format = trim( (string) get_option( $option ) );
+		if ( '' === $format ) {
+			$format = $fallback;
+		}
+
+		return wp_date( $format, $timestamp );
+	}
+
+	/**
+	 * Format one part of a site-local MySQL datetime.
+	 *
+	 * @param string $mysql    Datetime stored by current_time( 'mysql' ).
+	 * @param string $option   date_format or time_format.
+	 * @param string $fallback Format used when the option is empty.
+	 * @return string Formatted part, or the stored value when it cannot be parsed.
+	 */
+	private static function format_mysql_local( string $mysql, string $option, string $fallback ): string {
+		$format = trim( (string) get_option( $option ) );
+		if ( '' === $format ) {
+			$format = $fallback;
+		}
+
+		if ( '' === $mysql || ! function_exists( 'mysql2date' ) ) {
+			return $mysql;
+		}
+
+		$formatted = mysql2date( $format, $mysql, true );
+		if ( ! is_string( $formatted ) || '' === $formatted ) {
+			return $mysql;
+		}
+
+		return $formatted;
 	}
 
 	/**

@@ -15,6 +15,7 @@ import {
 } from '@wordpress/dataviews';
 import { useCallback, useEffect, useMemo, useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
+import { cancelCircleFilled, published } from '@wordpress/icons';
 import { Button, Stack, useEnableWpCompatOverlaySlot } from '@wordpress/ui';
 import ChangelogModal from '../../components/ChangelogModal';
 import FloatingNotice from '../../components/FloatingNotice';
@@ -24,6 +25,9 @@ import { ErrorFallback } from '../../components/ErrorBoundary';
 import Loader from '../../components/Loader';
 import usePersistedDataView from '../../hooks/usePersistedDataView';
 import UpcomingDelayModal from './UpcomingDelayModal';
+import UpcomingRunResultsModal, {
+	type UpcomingRunResultItem,
+} from './UpcomingRunResultsModal';
 import { getUpcomingActions } from './upcoming-actions';
 
 export type UpcomingItem = {
@@ -48,9 +52,23 @@ export type UpcomingItem = {
 	ChangelogNonce?: string;
 };
 
+type RunMoment = {
+	date: string;
+	time: string;
+};
+
+type LastRun = RunMoment & {
+	successful: number;
+	failed: number;
+	items: UpcomingRunResultItem[];
+};
+
 type UpcomingPayload = {
 	items?: UpcomingItem[];
-	next_run_label?: string;
+	next_run?: RunMoment | null;
+	eligible?: number;
+	waiting?: number;
+	last_run?: LastRun | null;
 	delay_updates?: number;
 	message?: string;
 };
@@ -149,6 +167,61 @@ const normalizeDays = ( value: unknown ): number => {
 };
 
 /**
+ * Keep a date and time pair from the upcoming payload.
+ *
+ * @param value Incoming next-run value.
+ */
+const normalizeRunMoment = ( value: unknown ): RunMoment | null => {
+	if ( ! value || 'object' !== typeof value ) {
+		return null;
+	}
+
+	const moment = value as Partial< RunMoment >;
+	if ( 'string' !== typeof moment.date || 'string' !== typeof moment.time ) {
+		return null;
+	}
+
+	return {
+		date: moment.date,
+		time: moment.time,
+	};
+};
+
+/**
+ * Keep the last batch summary when it has rows to show.
+ *
+ * @param value Incoming last-run value.
+ */
+const normalizeLastRun = ( value: unknown ): LastRun | null => {
+	const moment = normalizeRunMoment( value );
+	if ( null === moment || ! value || 'object' !== typeof value ) {
+		return null;
+	}
+
+	const candidate = value as Partial< LastRun >;
+	const items = Array.isArray( candidate.items )
+		? candidate.items.filter(
+				( item ): item is UpcomingRunResultItem =>
+					!! item &&
+					'object' === typeof item &&
+					'string' === typeof item.name &&
+					( 'success' === item.result || 'failure' === item.result )
+			)
+		: [];
+
+	if ( 0 === items.length ) {
+		return null;
+	}
+
+	return {
+		...moment,
+		successful: normalizeDays( candidate.successful ),
+		failed: normalizeDays( candidate.failed ),
+		items,
+	};
+};
+
+/**
  * Warning copy for an active site-wide delay.
  *
  * @param days Delay in whole days. Greater than zero.
@@ -177,7 +250,11 @@ const delayNotice = ( days: number ): string => {
 const UpcomingUpdates = () => {
 	useEnableWpCompatOverlaySlot();
 	const [ items, setItems ] = useState< UpcomingItem[] >( [] );
-	const [ nextRunLabel, setNextRunLabel ] = useState( '' );
+	const [ nextRun, setNextRun ] = useState< RunMoment | null >( null );
+	const [ eligibleCount, setEligibleCount ] = useState( 0 );
+	const [ waitingCount, setWaitingCount ] = useState( 0 );
+	const [ lastRun, setLastRun ] = useState< LastRun | null >( null );
+	const [ isResultsOpen, setIsResultsOpen ] = useState( false );
 	const [ delayUpdates, setDelayUpdates ] = useState( 0 );
 	const [ isLoading, setIsLoading ] = useState( true );
 	const [ isError, setIsError ] = useState( false );
@@ -207,7 +284,10 @@ const UpcomingUpdates = () => {
 	const applyPayload = useCallback(
 		( payload: UpcomingPayload | undefined ) => {
 			setItems( Array.isArray( payload?.items ) ? payload.items : [] );
-			setNextRunLabel( payload?.next_run_label || '' );
+			setNextRun( normalizeRunMoment( payload?.next_run ) );
+			setEligibleCount( normalizeDays( payload?.eligible ) );
+			setWaitingCount( normalizeDays( payload?.waiting ) );
+			setLastRun( normalizeLastRun( payload?.last_run ) );
 			setDelayUpdates( normalizeDays( payload?.delay_updates ) );
 		},
 		[]
@@ -509,21 +589,6 @@ const UpcomingUpdates = () => {
 							'updatebee'
 						) }
 					</p>
-					<div className="updatebee-upcoming-next-run">
-						<p className="description">{ nextRunLabel }</p>
-						{ updatebeeUpcoming.showSchedules && (
-							<Button
-								variant="outline"
-								onClick={ () => {
-									window.location.assign(
-										updatebeeUpcoming.schedulesUrl
-									);
-								} }
-							>
-								{ __( 'Change', 'updatebee' ) }
-							</Button>
-						) }
-					</div>
 				</div>
 				<div className="updatebee-upcoming-toolbar-actions">
 					<Button
@@ -539,6 +604,118 @@ const UpcomingUpdates = () => {
 						{ __( 'Check now', 'updatebee' ) }
 					</Button>
 				</div>
+			</div>
+			<div className="updatebee-upcoming-summary">
+				<section className="updatebee-upcoming-summary-card">
+					<p className="updatebee-upcoming-summary-label">
+						{ __( 'Next scheduled run', 'updatebee' ) }
+					</p>
+					{ nextRun ? (
+						<>
+							<p className="updatebee-upcoming-summary-date">
+								{ nextRun.date }
+							</p>
+							<p className="updatebee-upcoming-summary-time">
+								{ nextRun.time }
+							</p>
+						</>
+					) : (
+						<p className="updatebee-upcoming-summary-date">
+							{ __( 'Not scheduled', 'updatebee' ) }
+						</p>
+					) }
+					<div className="updatebee-upcoming-summary-footer">
+						<p className="updatebee-upcoming-summary-meta">
+							{ sprintf(
+								/* translators: 1: updates that will install on the next run. 2: updates still waiting on a delay. */
+								__(
+									'%1$d eligible · %2$d waiting',
+									'updatebee'
+								),
+								eligibleCount,
+								waitingCount
+							) }
+						</p>
+						{ updatebeeUpcoming.showSchedules && (
+							<a
+								className="updatebee-upcoming-summary-action"
+								href={ updatebeeUpcoming.schedulesUrl }
+							>
+								{ __( 'Change', 'updatebee' ) }
+							</a>
+						) }
+					</div>
+				</section>
+				<section className="updatebee-upcoming-summary-card">
+					<p className="updatebee-upcoming-summary-label">
+						{ __( 'Last update run', 'updatebee' ) }
+					</p>
+					{ lastRun ? (
+						<>
+							<p className="updatebee-upcoming-summary-date">
+								{ lastRun.date }
+							</p>
+							{ '' !== lastRun.time && (
+								<p className="updatebee-upcoming-summary-time">
+									{ lastRun.time }
+								</p>
+							) }
+						</>
+					) : (
+						<p className="updatebee-upcoming-summary-date">
+							{ __( 'No update runs yet', 'updatebee' ) }
+						</p>
+					) }
+					{ lastRun && (
+						<div className="updatebee-upcoming-summary-footer">
+							<p className="updatebee-upcoming-summary-meta">
+								{ 0 < lastRun.successful && (
+									<span className="updatebee-upcoming-run-status updatebee-upcoming-run-status-success">
+										<span aria-hidden="true">
+											{ published }
+										</span>
+										{ sprintf(
+											/* translators: %d: number of updates that installed. */
+											_n(
+												'%d successful',
+												'%d successful',
+												lastRun.successful,
+												'updatebee'
+											),
+											lastRun.successful
+										) }
+									</span>
+								) }
+								{ 0 < lastRun.failed && (
+									<span className="updatebee-upcoming-run-status updatebee-upcoming-run-status-failure">
+										<span aria-hidden="true">
+											{ cancelCircleFilled }
+										</span>
+										{ sprintf(
+											/* translators: %d: number of updates that failed. */
+											_n(
+												'%d failed',
+												'%d failed',
+												lastRun.failed,
+												'updatebee'
+											),
+											lastRun.failed
+										) }
+									</span>
+								) }
+							</p>
+							<button
+								type="button"
+								className="updatebee-upcoming-summary-action"
+								onClick={ () => {
+									setIsResultsOpen( true );
+								} }
+							>
+								{ __( 'View results', 'updatebee' ) }
+							</button>
+						</div>
+					) }
+				</section>
 			</div>
 			{ 0 < delayUpdates && (
 				<div className="updatebee-upcoming-delay">
@@ -600,6 +777,13 @@ const UpcomingUpdates = () => {
 					searchLabel={ __( 'Search updates', 'updatebee' ) }
 				/>
 			</DataViews>
+			<UpcomingRunResultsModal
+				isOpen={ isResultsOpen }
+				items={ lastRun?.items ?? [] }
+				onClose={ () => {
+					setIsResultsOpen( false );
+				} }
+			/>
 			<UpcomingDelayModal
 				isOpen={ isDelayModalOpen }
 				delayDays={ delayUpdates }

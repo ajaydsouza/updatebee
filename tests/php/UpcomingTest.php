@@ -35,6 +35,7 @@ class UpcomingTest extends TestCase {
 		}
 		$this->created = array();
 		unset( $GLOBALS['updatebee_test_installed_files'] );
+		unset( $GLOBALS['wpdb'] );
 		Version_Controlled::flush_cache();
 		Options::flush_cache();
 		$this->reset_delay_singleton();
@@ -171,6 +172,77 @@ class UpcomingTest extends TestCase {
 			$long['Schedule']
 		);
 		$this->assertNotSame( $short['Schedule'], $long['Schedule'] );
+	}
+
+	/**
+	 * A delayed offer waits, and an offer with no delay installs on the next run.
+	 */
+	public function test_summary_counts_eligible_and_waiting_rows(): void {
+		$stamp = time();
+		$next  = $stamp + HOUR_IN_SECONDS;
+		$this->stub_site_clock();
+		$this->stub_list_helpers(
+			array(
+				'delay_updates' => 2,
+			),
+			null,
+			$this->hello_stamp( $stamp, '1.1' )
+		);
+		MonkeyFunctions\when( 'wp_get_scheduled_event' )->alias(
+			static function ( $hook ) use ( $next ) {
+				if ( 'wp_version_check' !== $hook ) {
+					return false;
+				}
+
+				return (object) array(
+					'timestamp' => $next,
+				);
+			}
+		);
+
+		$list    = Upcoming::get_list();
+		$hello   = $this->row_by_id( $list, 'hello.php' );
+		$akismet = $this->row_by_id( $list, 'akismet/akismet.php' );
+
+		$this->assertSame(
+			array(
+				'date' => gmdate( 'Y-m-d', $next ),
+				'time' => gmdate( 'H:i', $next ),
+			),
+			$list['next_run']
+		);
+		$this->assertSame( 1, $list['eligible'] );
+		$this->assertSame( 1, $list['waiting'] );
+		$this->assertNull( $list['last_run'] );
+		$this->assertSame( gmdate( 'Y-m-d H:i', $next ), $akismet['Schedule'] );
+		$this->assertSame(
+			gmdate( 'Y-m-d H:i', $stamp + ( 2 * DAY_IN_SECONDS ) ),
+			$hello['Schedule']
+		);
+		$this->assertArrayNotHasKey( 'Readiness', $hello );
+	}
+
+	/**
+	 * No cron event leaves the next run empty, and a quiet log table has no last run.
+	 */
+	public function test_unscheduled_next_run_and_empty_last_run(): void {
+		$stamp = time();
+		$this->stub_site_clock();
+		$this->stub_list_helpers(
+			array(
+				'delay_updates' => 2,
+			),
+			null,
+			$this->hello_stamp( $stamp, '1.1' )
+		);
+
+		$list = Upcoming::get_list();
+
+		$this->assertNull( $list['next_run'] );
+		$this->assertSame( 0, $list['eligible'] );
+		$this->assertSame( 1, $list['waiting'] );
+		$this->assertNull( $list['last_run'] );
+		$this->assertSame( 'Not scheduled', $this->row_by_id( $list, 'akismet/akismet.php' )['Schedule'] );
 	}
 
 	/**
@@ -382,6 +454,75 @@ class UpcomingTest extends TestCase {
 	}
 
 	/**
+	 * Log queries return no rows.
+	 */
+	private function stub_quiet_logs(): void {
+		$wpdb = new class() {
+			/**
+			 * Table prefix.
+			 *
+			 * @var string
+			 */
+			public $base_prefix = 'wp_';
+
+			/**
+			 * Mock prepare.
+			 *
+			 * @param string $query Query.
+			 * @param mixed  ...$args Placeholder values. Unused.
+			 * @return string
+			 */
+			public function prepare( $query, ...$args ) {
+				unset( $args );
+
+				return $query;
+			}
+
+			/**
+			 * Mock get_var.
+			 *
+			 * @param string $query Query.
+			 * @return null
+			 */
+			public function get_var( $query ) {
+				unset( $query );
+
+				return null;
+			}
+
+			/**
+			 * Mock get_results.
+			 *
+			 * @param string $query Query.
+			 * @return array<int, array<string, mixed>>
+			 */
+			public function get_results( $query ) {
+				unset( $query );
+
+				return array();
+			}
+
+			/**
+			 * Mock get_row.
+			 *
+			 * Per-item delay lookups find no saved override.
+			 *
+			 * @param string $query  Query.
+			 * @param string $output Return format. Unused.
+			 * @return null
+			 */
+			public function get_row( $query, $output ) {
+				unset( $query, $output );
+
+				return null;
+			}
+		};
+
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Test mock.
+		$GLOBALS['wpdb'] = $wpdb;
+	}
+
+	/**
 	 * Stub the WordPress calls used while building upcoming rows.
 	 *
 	 * @param array<string, mixed>                      $options         Stored updatebee_options values.
@@ -407,6 +548,7 @@ class UpcomingTest extends TestCase {
 		MonkeyFunctions\when( 'wp_create_nonce' )->justReturn( 'nonce' );
 		MonkeyFunctions\when( 'current_user_can' )->justReturn( true );
 		MonkeyFunctions\when( 'wp_get_scheduled_event' )->justReturn( false );
+		$this->stub_quiet_logs();
 		MonkeyFunctions\when( 'wp_get_themes' )->justReturn( array() );
 		MonkeyFunctions\when( 'apply_filters' )->alias(
 			static function ( $hook, $value ) {
