@@ -1,7 +1,7 @@
 /**
  * Shared asset auto-update configure menu.
  */
-import { useState } from '@wordpress/element';
+import { useEffect, useState } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
 import { Menu } from '@wordpress/ui';
 import {
@@ -313,10 +313,23 @@ type AssetUpdateConfigureProps = {
 };
 
 const AssetUpdateConfigure = ( { kind }: AssetUpdateConfigureProps ) => {
-	const { setValue } = useFormContext< DashboardSettingsForm >();
+	const { register, setValue } = useFormContext< DashboardSettingsForm >();
 	const fields = assetFieldConfig[ kind ];
 	const labels = getAssetLabels( kind );
 	const formValues = useWatch< DashboardSettingsForm >();
+
+	useEffect( () => {
+		// Register menu-only fields so option clicks update isDirty.
+		const fieldConfig = assetFieldConfig[ kind ];
+
+		register( fieldConfig.autoUpdatesCustom );
+		register( fieldConfig.updatesDisabled );
+		register( fieldConfig.manualUpdatesOnly );
+
+		if ( fieldConfig.autoUpdatesPatchesOnly ) {
+			register( fieldConfig.autoUpdatesPatchesOnly );
+		}
+	}, [ kind, register ] );
 
 	const autoUpdates = Boolean( formValues?.[ fields.autoUpdates ] );
 	const autoUpdatesCustom = Boolean(
