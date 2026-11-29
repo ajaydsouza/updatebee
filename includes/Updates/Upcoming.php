@@ -368,6 +368,10 @@ class Upcoming {
 			return self::schedule_result( 'unscheduled', __( 'Not scheduled', 'updatebee' ) );
 		}
 
+		if ( empty( $offer['has_package'] ) ) {
+			return self::schedule_result( 'no_package', __( 'No package available', 'updatebee' ) );
+		}
+
 		$run      = $next_run;
 		$eligible = Delay_Updates::get_instance()->eligible_timestamp( $type, $id );
 		if ( null !== $eligible && ( null === $run || $eligible > $run ) ) {

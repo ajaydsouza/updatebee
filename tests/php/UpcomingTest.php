@@ -537,6 +537,129 @@ class UpcomingTest extends TestCase {
 	}
 
 	/**
+	 * An offer with no installable package is not ready for the next automatic run.
+	 */
+	public function test_offers_without_a_package_are_not_eligible(): void {
+		$stamp = time();
+		$next  = $stamp + HOUR_IN_SECONDS;
+		$this->stub_site_clock();
+		$this->stub_list_helpers(
+			array(
+				'plugin_auto_updates' => 'on',
+				'theme_auto_updates'  => 'on',
+			),
+			array(
+				'hello.php'           => (object) array(
+					'new_version' => '1.1',
+					'package'     => '',
+				),
+				'akismet/akismet.php' => (object) array(
+					'new_version' => '5.1',
+					'package'     => 'https://downloads.example.com/akismet.zip',
+				),
+			)
+		);
+		MonkeyFunctions\when( 'wp_get_scheduled_event' )->alias(
+			static function ( $hook ) use ( $next ) {
+				if ( 'wp_version_check' !== $hook ) {
+					return false;
+				}
+
+				return (object) array(
+					'timestamp' => $next,
+					'interval'  => DAY_IN_SECONDS,
+				);
+			}
+		);
+		MonkeyFunctions\when( 'wp_parse_url' )->justReturn( false );
+		MonkeyFunctions\when( 'wp_get_themes' )->justReturn(
+			array(
+				'chosen' => new class() {
+					/**
+					 * Theme header value.
+					 *
+					 * @param string $key Header key.
+					 * @return string
+					 */
+					public function get( $key ) {
+						return 'Version' === $key ? '1.0' : 'Chosen';
+					}
+				},
+				'other'  => new class() {
+					/**
+					 * Theme header value.
+					 *
+					 * @param string $key Header key.
+					 * @return string
+					 */
+					public function get( $key ) {
+						return 'Version' === $key ? '1.0' : 'Other';
+					}
+				},
+			)
+		);
+		MonkeyFunctions\when( 'get_site_transient' )->alias(
+			static function ( $key ) {
+				if ( 'update_plugins' === $key ) {
+					return (object) array(
+						'response' => array(
+							'hello.php'           => (object) array(
+								'new_version' => '1.1',
+								'package'     => '',
+							),
+							'akismet/akismet.php' => (object) array(
+								'new_version' => '5.1',
+								'package'     => 'https://downloads.example.com/akismet.zip',
+							),
+						),
+					);
+				}
+
+				if ( 'update_themes' === $key ) {
+					return (object) array(
+						'response' => array(
+							'chosen' => array(
+								'new_version' => '2.0',
+								'package'     => '',
+							),
+							'other'  => array(
+								'new_version' => '2.0',
+								'package'     => 'https://downloads.example.com/other.zip',
+							),
+						),
+					);
+				}
+
+				return false;
+			}
+		);
+
+		$list    = Upcoming::get_list();
+		$hello   = $this->row_by_id( $list, 'hello.php' );
+		$akismet = $this->row_by_id( $list, 'akismet/akismet.php' );
+		$chosen  = $this->row_by_id( $list, 'chosen' );
+		$other   = $this->row_by_id( $list, 'other' );
+
+		$this->assertSame( 2, $list['eligible'] );
+		$this->assertSame( 'no_package', $hello['Readiness'] );
+		$this->assertSame( 'No package available', $hello['Schedule'] );
+		$this->assertFalse( $hello['HasPackage'] );
+		$this->assertNull( $hello['InstallsAt'] );
+		$this->assertFalse( $hello['CanUpdate'] );
+		$this->assertSame( 'eligible', $akismet['Readiness'] );
+		$this->assertSame( $this->moment( $next ), $akismet['InstallsAt'] );
+		$this->assertTrue( $akismet['CanUpdate'] );
+		$this->assertSame( 'no_package', $chosen['Readiness'] );
+		$this->assertSame( 'No package available', $chosen['Schedule'] );
+		$this->assertFalse( $chosen['HasPackage'] );
+		$this->assertNull( $chosen['InstallsAt'] );
+		$this->assertFalse( $chosen['CanUpdate'] );
+		$this->assertSame( 'eligible', $other['Readiness'] );
+		$this->assertSame( $this->moment( $next ), $other['InstallsAt'] );
+		$this->assertTrue( $other['CanUpdate'] );
+	}
+
+	/**
 	 * No cron event leaves the next run empty, and a quiet log table has no last run.
 	 */
 	public function test_unscheduled_next_run_and_empty_last_run(): void {

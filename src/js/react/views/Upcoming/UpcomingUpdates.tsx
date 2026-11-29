@@ -58,6 +58,7 @@ type Readiness =
 	| 'patch_held'
 	| 'waiting'
 	| 'unscheduled'
+	| 'no_package'
 	| 'eligible';
 
 type RunMoment = {
@@ -234,6 +235,8 @@ const readinessLabel = ( readiness: string ): string => {
 			return __( 'Held - Patches Only', 'updatebee' );
 		case 'version_controlled':
 			return __( 'Version controlled', 'updatebee' );
+		case 'no_package':
+			return __( 'No package available', 'updatebee' );
 		default:
 			return __( 'Not scheduled', 'updatebee' );
 	}
@@ -849,6 +852,10 @@ const UpcomingUpdates = () => {
 					{
 						value: 'unscheduled',
 						label: __( 'Not scheduled', 'updatebee' ),
+					},
+					{
+						value: 'no_package',
+						label: __( 'No package available', 'updatebee' ),
 					},
 				],
 				getValue: ( { item } ) => item.Readiness,
