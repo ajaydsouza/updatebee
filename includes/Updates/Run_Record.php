@@ -69,11 +69,35 @@ class Run_Record {
 			return true;
 		}
 
+		self::forget_cached_option( $name );
+
+		return false;
+	}
+
+	/**
+	 * Drop cached lookups for one option before reading it back.
+	 *
+	 * The notoptions entry is removed as well as the option value. A stale
+	 * absence marker would hide a claim another request just inserted.
+	 *
+	 * @param string $name Option name.
+	 */
+	public static function forget_cached_option( string $name ): void {
 		if ( function_exists( 'wp_cache_delete' ) ) {
 			wp_cache_delete( $name, 'options' );
 		}
 
-		return false;
+		if ( ! function_exists( 'wp_cache_get' ) || ! function_exists( 'wp_cache_set' ) ) {
+			return;
+		}
+
+		$missing = wp_cache_get( 'notoptions', 'options' );
+		if ( ! is_array( $missing ) || ! array_key_exists( $name, $missing ) ) {
+			return;
+		}
+
+		unset( $missing[ $name ] );
+		wp_cache_set( 'notoptions', $missing, 'options' );
 	}
 
 	/**
@@ -308,16 +332,17 @@ class Run_Record {
 				return false;
 			}
 
-			if ( function_exists( 'wp_cache_delete' ) ) {
-				wp_cache_delete( $name, 'options' );
-			}
+			self::forget_cached_option( $name );
 
 			return self::matches( get_option( $name, false ), $record );
 		}
 
 		if ( false === add_option( $name, $record, '', false ) ) {
+			self::forget_cached_option( $name );
 			return false;
 		}
+
+		self::forget_cached_option( $name );
 
 		return self::matches( get_option( $name, false ), $record );
 	}

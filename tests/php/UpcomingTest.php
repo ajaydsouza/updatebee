@@ -698,16 +698,22 @@ class UpcomingTest extends TestCase {
 			$this->hello_stamp( $stamp, '1.1' )
 		);
 
-		$list = Upcoming::get_list();
+		$before = time();
+		$list   = Upcoming::get_list();
+		$after  = time();
 
 		$this->assertNull( $list['next_run'] );
 		$this->assertSame( 0, $list['eligible'] );
 		$this->assertSame( 2, $list['waiting'] );
 		$this->assertNull( $list['last_run'] );
-		$this->assertSame(
-			'Delayed until ' . gmdate( 'Y-m-d H:i', $stamp + ( 2 * DAY_IN_SECONDS ) ),
-			$this->row_by_id( $list, 'akismet/akismet.php' )['Schedule']
-		);
+		$schedule = $this->row_by_id( $list, 'akismet/akismet.php' )['Schedule'];
+		$this->assertIsString( $schedule );
+		$this->assertStringStartsWith( 'Delayed until ', $schedule );
+		$shown = \DateTimeImmutable::createFromFormat( '!Y-m-d H:i', substr( $schedule, strlen( 'Delayed until ' ) ), new \DateTimeZone( 'UTC' ) );
+		$this->assertInstanceOf( \DateTimeImmutable::class, $shown );
+		$projected = $shown->getTimestamp();
+		$this->assertGreaterThanOrEqual( $before + ( 2 * DAY_IN_SECONDS ) - 59, $projected );
+		$this->assertLessThanOrEqual( $after + ( 2 * DAY_IN_SECONDS ), $projected );
 	}
 
 	/**

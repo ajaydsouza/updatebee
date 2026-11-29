@@ -574,7 +574,9 @@ class Manual_Run {
 	/**
 	 * Write a request record.
 	 *
-	 * The first write uses add_option() and is left unchanged. A replacement is
+	 * The first write does not replace a record that already exists. The stored
+	 * value is read after the option caches are cleared, so a stale notoptions
+	 * entry cannot make this request look like the owner. A replacement is
 	 * stored only while the option still matches the record this request read.
 	 * update_option() returning false is success when the stored value already
 	 * matches, and a persistence error when it does not and no other record won.
@@ -587,7 +589,14 @@ class Manual_Run {
 	 */
 	private static function persist( string $name, bool $replace, array $record, ?array $expected = null ) {
 		if ( ! $replace ) {
-			return false !== add_option( $name, $record, '', false );
+			add_option( $name, $record, '', false );
+			Run_Record::forget_cached_option( $name );
+			$stored = get_option( $name, false );
+			if ( Run_Record::matches( $stored, $record ) ) {
+				return true;
+			}
+
+			return is_array( $stored ) ? false : new \WP_Error( 'updatebee_run_not_stored', __( 'The update result could not be saved.', 'updatebee' ) );
 		}
 
 		if ( ! is_array( $expected ) ) {

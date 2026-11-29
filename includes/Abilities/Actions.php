@@ -99,8 +99,18 @@ class Actions {
 			$items   = $receipt['items'];
 		}
 
+		$results = isset( $outcome['results'] ) && is_array( $outcome['results'] ) ? $outcome['results'] : array();
+		if ( 'failed' === ( $outcome['status'] ?? '' ) ) {
+			return array(
+				'status'  => 'failed',
+				'message' => Force_Update_Report::message( $results, true ),
+				'run_id'  => $run_id,
+				'items'   => $items,
+			);
+		}
+
 		return array(
-			'message' => Force_Update_Report::message( $outcome['results'] ),
+			'message' => Force_Update_Report::message( $results ),
 			'run_id'  => $run_id,
 			'items'   => $items,
 		);

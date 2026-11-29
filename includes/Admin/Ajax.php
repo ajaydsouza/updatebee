@@ -2340,7 +2340,7 @@ class Ajax {
 			}
 
 			$outcome = Updates_Init::run_auto_updates( $skip_delay );
-			if ( 'running' === $outcome['status'] ) {
+			if ( 'running' === $outcome['status'] || 'failed' === $outcome['status'] ) {
 				return $outcome;
 			}
 
@@ -2357,6 +2357,8 @@ class Ajax {
 			$message = Force_Update_Report::blocked_message();
 		} elseif ( 'running' === $outcome['status'] ) {
 			$message = Force_Update_Report::running_message();
+		} elseif ( 'failed' === $outcome['status'] ) {
+			$message = Force_Update_Report::message( isset( $outcome['results'] ) && is_array( $outcome['results'] ) ? $outcome['results'] : array(), true );
 		} else {
 			$message = Force_Update_Report::message( $outcome['results'] );
 		}

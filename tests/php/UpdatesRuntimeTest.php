@@ -928,6 +928,7 @@ class UpdatesRuntimeTest extends TestCase {
 				array( 'auto_updater.lock', 'options' ),
 				array( 'auto_updater.lock', 'options' ),
 				'get_option',
+				array( 'updatebee_auto_run_11111111-1111-4111-8111-111111111111', 'options' ),
 				'get_option',
 				'wp_maybe_auto_update',
 				'get_option',

@@ -317,6 +317,15 @@ class Init {
 
 		Run_Record::keep( $run_id, $receipt, $results, $status );
 
+		if ( 'failed' === $status ) {
+			return array(
+				'status'  => 'failed',
+				'results' => $results,
+				'run_id'  => $run_id,
+				'items'   => isset( $receipt['items'] ) && is_array( $receipt['items'] ) ? $receipt['items'] : array(),
+			);
+		}
+
 		return array(
 			'status'  => 'running',
 			'results' => $results,
