@@ -11,9 +11,16 @@ import {
 	DataViews,
 	filterSortAndPaginate,
 	type Field,
+	type Filter,
 	type View,
 } from '@wordpress/dataviews';
-import { useCallback, useEffect, useMemo, useState } from '@wordpress/element';
+import {
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { cancelCircleFilled, published, scheduled } from '@wordpress/icons';
 import {
@@ -100,6 +107,7 @@ type UpcomingPayload = {
 	next_run?: RunMoment | null;
 	eligible?: number;
 	waiting?: number;
+	skipped?: number;
 	last_run?: LastRun | null;
 	delay_updates?: number;
 	message?: string;
@@ -148,6 +156,28 @@ const defaultView: View = {
 };
 
 const fieldIds = defaultView.fields ?? [];
+
+const SKIPPED_READINESS = [ 'skipped', 'patch_held' ];
+
+/**
+ * Whether a Schedule filter is the combined skipped and patches-only view.
+ *
+ * @param filter Active Schedule filter.
+ */
+const isSkippedScheduleFilter = ( filter: Filter | undefined ): boolean => {
+	if (
+		! filter ||
+		'isAny' !== filter.operator ||
+		! Array.isArray( filter.value )
+	) {
+		return false;
+	}
+
+	return (
+		SKIPPED_READINESS.length === filter.value.length &&
+		SKIPPED_READINESS.every( ( value ) => filter.value.includes( value ) )
+	);
+};
 
 const UpcomingDataViews = ( props: { searchLabel: string } ) => {
 	const { searchLabel } = props;
@@ -418,6 +448,7 @@ const UpcomingUpdates = () => {
 	const [ nextRun, setNextRun ] = useState< RunMoment | null >( null );
 	const [ eligibleCount, setEligibleCount ] = useState( 0 );
 	const [ waitingCount, setWaitingCount ] = useState( 0 );
+	const [ skippedCount, setSkippedCount ] = useState( 0 );
 	const [ lastRun, setLastRun ] = useState< LastRun | null >( null );
 	const [ isResultsOpen, setIsResultsOpen ] = useState( false );
 	const [ delayUpdates, setDelayUpdates ] = useState( 0 );
@@ -438,6 +469,66 @@ const UpcomingUpdates = () => {
 		defaultView,
 		fieldIds
 	);
+	const tableRef = useRef< HTMLDivElement >( null );
+	const scheduleFilter = ( view.filters ?? [] ).find(
+		( filter ) => 'Schedule' === filter.field
+	);
+	let activeSchedule = '';
+	if ( isSkippedScheduleFilter( scheduleFilter ) ) {
+		activeSchedule = 'skipped';
+	} else if (
+		scheduleFilter &&
+		'is' === scheduleFilter.operator &&
+		( 'eligible' === scheduleFilter.value ||
+			'waiting' === scheduleFilter.value )
+	) {
+		activeSchedule = scheduleFilter.value;
+	}
+
+	const applyScheduleFilter = (
+		value: 'eligible' | 'waiting' | 'skipped'
+	) => {
+		onChangeView( ( current ) => {
+			const filters = ( current.filters ?? [] ).filter(
+				( filter ) => 'Schedule' !== filter.field
+			);
+			const currentFilter = ( current.filters ?? [] ).find(
+				( filter ) => 'Schedule' === filter.field
+			);
+			const isSame =
+				'skipped' === value
+					? isSkippedScheduleFilter( currentFilter )
+					: !! currentFilter &&
+						'is' === currentFilter.operator &&
+						currentFilter.value === value;
+
+			if ( ! isSame ) {
+				filters.push(
+					'skipped' === value
+						? {
+								field: 'Schedule',
+								operator: 'isAny',
+								value: [ ...SKIPPED_READINESS ],
+							}
+						: {
+								field: 'Schedule',
+								operator: 'is',
+								value,
+							}
+				);
+			}
+
+			return {
+				...current,
+				page: 1,
+				filters,
+			};
+		} );
+		tableRef.current?.scrollIntoView( {
+			behavior: 'smooth',
+			block: 'start',
+		} );
+	};
 
 	const showNotice = useCallback(
 		( message: string, intent: NoticeIntent ) => {
@@ -452,6 +543,7 @@ const UpcomingUpdates = () => {
 			setNextRun( normalizeRunMoment( payload?.next_run ) );
 			setEligibleCount( normalizeDays( payload?.eligible ) );
 			setWaitingCount( normalizeDays( payload?.waiting ) );
+			setSkippedCount( normalizeDays( payload?.skipped ) );
 			setLastRun( normalizeLastRun( payload?.last_run ) );
 			setDelayUpdates( normalizeDays( payload?.delay_updates ) );
 		},
@@ -678,7 +770,7 @@ const UpcomingUpdates = () => {
 			{
 				id: 'Name',
 				type: 'text',
-				label: __( 'Update offer', 'updatebee' ),
+				label: __( 'Available Updates', 'updatebee' ),
 				enableGlobalSearch: true,
 				enableHiding: false,
 				enableSorting: true,
@@ -710,11 +802,11 @@ const UpcomingUpdates = () => {
 			{
 				id: 'Schedule',
 				type: 'text',
-				label: __( 'Schedule', 'updatebee' ),
+				label: __( 'Update status', 'updatebee' ),
 				enableGlobalSearch: false,
 				enableSorting: true,
 				filterBy: {
-					operators: [ 'is' ],
+					operators: [ 'is', 'isAny' ],
 					isPrimary: true,
 				},
 				elements: [
@@ -857,16 +949,88 @@ const UpcomingUpdates = () => {
 						</p>
 					) }
 					<div className="updatebee-upcoming-summary-footer">
-						<p className="updatebee-upcoming-summary-meta">
-							{ sprintf(
-								/* translators: 1: updates that will install on the next run. 2: updates still inside a delay. */
-								__(
-									'%1$d eligible · %2$d delayed',
-									'updatebee'
-								),
-								eligibleCount,
-								waitingCount
-							) }
+						<p className="updatebee-upcoming-summary-meta updatebee-upcoming-summary-counts">
+							<button
+								type="button"
+								className={ `updatebee-upcoming-summary-count${
+									'eligible' === activeSchedule
+										? ' is-active'
+										: ''
+								}` }
+								aria-pressed={ 'eligible' === activeSchedule }
+								onClick={ () => {
+									applyScheduleFilter( 'eligible' );
+								} }
+							>
+								{ sprintf(
+									/* translators: %d: updates that will install on the next run. */
+									_n(
+										'%d eligible',
+										'%d eligible',
+										eligibleCount,
+										'updatebee'
+									),
+									eligibleCount
+								) }
+							</button>
+							<span
+								className="updatebee-upcoming-summary-separator"
+								aria-hidden="true"
+							>
+								·
+							</span>
+							<button
+								type="button"
+								className={ `updatebee-upcoming-summary-count${
+									'waiting' === activeSchedule
+										? ' is-active'
+										: ''
+								}` }
+								aria-pressed={ 'waiting' === activeSchedule }
+								onClick={ () => {
+									applyScheduleFilter( 'waiting' );
+								} }
+							>
+								{ sprintf(
+									/* translators: %d: updates still inside a delay. */
+									_n(
+										'%d delayed',
+										'%d delayed',
+										waitingCount,
+										'updatebee'
+									),
+									waitingCount
+								) }
+							</button>
+							<span
+								className="updatebee-upcoming-summary-separator"
+								aria-hidden="true"
+							>
+								·
+							</span>
+							<button
+								type="button"
+								className={ `updatebee-upcoming-summary-count${
+									'skipped' === activeSchedule
+										? ' is-active'
+										: ''
+								}` }
+								aria-pressed={ 'skipped' === activeSchedule }
+								onClick={ () => {
+									applyScheduleFilter( 'skipped' );
+								} }
+							>
+								{ sprintf(
+									/* translators: %d: updates skipped or held for patches only. */
+									_n(
+										'%d skipped',
+										'%d skipped',
+										skippedCount,
+										'updatebee'
+									),
+									skippedCount
+								) }
+							</button>
 						</p>
 						{ updatebeeUpcoming.showSchedules && (
 							<a
@@ -990,42 +1154,44 @@ const UpcomingUpdates = () => {
 					setNotice( null );
 				} }
 			/>
-			<DataViews
-				data={ visibleItems }
-				fields={ fields }
-				view={ view }
-				onChangeView={ onChangeView }
-				onReset={ onReset }
-				actions={ actions }
-				paginationInfo={ paginationInfo }
-				isLoading={ ! isChecking && ( isBusy || isLoading ) }
-				getItemId={ ( item ) => item.RowId }
-				defaultLayouts={ {
-					table: {
-						layout: {
-							density: 'balanced',
-							styles: tableColumnStyles,
+			<div ref={ tableRef }>
+				<DataViews
+					data={ visibleItems }
+					fields={ fields }
+					view={ view }
+					onChangeView={ onChangeView }
+					onReset={ onReset }
+					actions={ actions }
+					paginationInfo={ paginationInfo }
+					isLoading={ ! isChecking && ( isBusy || isLoading ) }
+					getItemId={ ( item ) => item.RowId }
+					defaultLayouts={ {
+						table: {
+							layout: {
+								density: 'balanced',
+								styles: tableColumnStyles,
+							},
 						},
-					},
-				} }
-				empty={
-					<p>
-						{ 0 === items.length
-							? __(
-									'No plugin or theme updates are available.',
-									'updatebee'
-								)
-							: __(
-									'No updates match the current search.',
-									'updatebee'
-								) }
-					</p>
-				}
-			>
-				<UpcomingDataViews
-					searchLabel={ __( 'Search updates', 'updatebee' ) }
-				/>
-			</DataViews>
+					} }
+					empty={
+						<p>
+							{ 0 === items.length
+								? __(
+										'No plugin or theme updates are available.',
+										'updatebee'
+									)
+								: __(
+										'No updates match the current search.',
+										'updatebee'
+									) }
+						</p>
+					}
+				>
+					<UpcomingDataViews
+						searchLabel={ __( 'Search updates', 'updatebee' ) }
+					/>
+				</DataViews>
+			</div>
 			<UpcomingRunResultsModal
 				isOpen={ isResultsOpen }
 				items={ lastRun?.items ?? [] }

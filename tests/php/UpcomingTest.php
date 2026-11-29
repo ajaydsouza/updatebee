@@ -217,6 +217,7 @@ class UpcomingTest extends TestCase {
 		);
 		$this->assertSame( 1, $list['eligible'] );
 		$this->assertSame( 1, $list['waiting'] );
+		$this->assertSame( 0, $list['skipped'] );
 		$this->assertNull( $list['last_run'] );
 		$this->assertSame( 'Scheduled for ' . gmdate( 'Y-m-d H:i', $next ), $akismet['Schedule'] );
 		$this->assertSame( 'eligible', $akismet['Readiness'] );
@@ -426,11 +427,14 @@ class UpcomingTest extends TestCase {
 			$this->hello_plugin( '1.0.0' )
 		);
 
-		$row = $this->row_by_id( Upcoming::get_list(), 'hello.php' );
+		$list = Upcoming::get_list();
+		$row  = $this->row_by_id( $list, 'hello.php' );
 
 		$this->assertTrue( $row['Skipped'] );
 		$this->assertSame( 'skipped', $row['Status'] );
+		$this->assertSame( 'skipped', $row['Readiness'] );
 		$this->assertSame( 'Skipped', $row['Schedule'] );
+		$this->assertSame( 1, $list['skipped'] );
 	}
 
 	/**
@@ -450,9 +454,12 @@ class UpcomingTest extends TestCase {
 			$this->hello_plugin( '1.0.0' )
 		);
 
-		$row = $this->row_by_id( Upcoming::get_list(), 'hello.php' );
+		$list = Upcoming::get_list();
+		$row  = $this->row_by_id( $list, 'hello.php' );
 
+		$this->assertSame( 'patch_held', $row['Readiness'] );
 		$this->assertSame( 'Held by patch-only policy', $row['Schedule'] );
+		$this->assertSame( 1, $list['skipped'] );
 		$this->assertNotSame(
 			gmdate( 'Y-m-d H:i', $stamp + DAY_IN_SECONDS ),
 			$row['Schedule']

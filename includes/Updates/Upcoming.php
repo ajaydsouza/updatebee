@@ -60,12 +60,15 @@ class Upcoming {
 
 		$eligible = 0;
 		$waiting  = 0;
+		$skipped  = 0;
 		foreach ( $rows as $row ) {
 			$bucket = isset( $row['Readiness'] ) ? (string) $row['Readiness'] : '';
 			if ( 'eligible' === $bucket ) {
 				++$eligible;
 			} elseif ( 'waiting' === $bucket ) {
 				++$waiting;
+			} elseif ( 'skipped' === $bucket || 'patch_held' === $bucket ) {
+				++$skipped;
 			}
 		}
 
@@ -74,6 +77,7 @@ class Upcoming {
 			'next_run'      => self::next_run_payload( $next_run ),
 			'eligible'      => $eligible,
 			'waiting'       => $waiting,
+			'skipped'       => $skipped,
 			'last_run'      => self::last_run_payload(),
 			'delay_updates' => absint( Options::get_options( 'delay_updates' ) ),
 		);

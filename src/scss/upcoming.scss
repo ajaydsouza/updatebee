@@ -87,6 +87,39 @@
 	line-height: 1.4;
 }
 
+.updatebee-upcoming-summary-counts {
+	flex-direction: row;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0;
+}
+
+.updatebee-upcoming-summary-separator {
+	color: #1d2327;
+	font-size: 1.75em;
+	font-weight: 700;
+	line-height: 0;
+	padding: 0 0.2em;
+}
+
+.updatebee-upcoming-summary-count {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: #2271b1;
+	font-size: inherit;
+	line-height: inherit;
+	cursor: pointer;
+
+	&:hover,
+	&:focus,
+	&.is-active {
+		color: #135e96;
+		text-decoration: underline;
+	}
+}
+
 .updatebee-upcoming-run-status {
 	display: inline-flex;
 	align-items: center;
