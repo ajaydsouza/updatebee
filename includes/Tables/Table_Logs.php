@@ -7,6 +7,8 @@
 
 namespace UpdateBee\Tables;
 
+use UpdateBee\Functions;
+
 /**
  * Do not load directly.
  */
@@ -387,10 +389,18 @@ class Table_Logs extends Tables {
 	private const SUCCESS_STATUSES = array( 'success', 'security' );
 
 	/**
+	 * Statuses recorded when an update was passed over in a run.
+	 *
+	 * @var array<int, string>
+	 */
+	private const SKIP_STATUSES = array( 'skipped', 'delayed' );
+
+	/**
 	 * Newest batch that installed or failed an update, with normalized rows.
 	 *
-	 * Skipped, delayed, and blocked rows are left out. A newer batch that only
-	 * recorded those rows does not hide an earlier install.
+	 * Skipped and delayed rows from that same batch are included. A newer batch
+	 * that only recorded those rows does not hide an earlier install. Blocked
+	 * rows stay out.
 	 *
 	 * @return array<string, mixed>|null Batch summary, or null when none exists.
 	 */
@@ -421,11 +431,14 @@ class Table_Logs extends Tables {
 			return null;
 		}
 
+		$row_statuses     = array_merge( self::OUTCOME_STATUSES, self::SKIP_STATUSES );
+		$row_placeholders = implode( ', ', array_fill( 0, count( $row_statuses ), '%s' ) );
+
 		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name escaped with esc_sql; statuses are a fixed list.
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT name, from_version, to_version, update_type, update_status, date FROM `{$table_name}` WHERE batch_id = %s AND update_status IN ({$placeholders}) ORDER BY id ASC",
-				array_merge( array( $batch_id ), self::OUTCOME_STATUSES )
+				"SELECT name, from_version, to_version, update_type, update_status, raw, date FROM `{$table_name}` WHERE batch_id = %s AND update_status IN ({$row_placeholders}) ORDER BY id ASC",
+				array_merge( array( $batch_id ), $row_statuses )
 			),
 			ARRAY_A
 		);
@@ -438,6 +451,7 @@ class Table_Logs extends Tables {
 		$items      = array();
 		$successful = 0;
 		$failed     = 0;
+		$skipped    = 0;
 		$date       = '';
 
 		foreach ( $rows as $row ) {
@@ -446,14 +460,18 @@ class Table_Logs extends Tables {
 			}
 
 			$status = isset( $row['update_status'] ) ? (string) $row['update_status'] : '';
-			if ( in_array( $status, self::SUCCESS_STATUSES, true ) ) {
-				$result = 'success';
+			$raw    = isset( $row['raw'] ) ? (string) $row['raw'] : '';
+			$result = self::outcome_result( $status, $raw );
+			if ( null === $result ) {
+				continue;
+			}
+
+			if ( 'success' === $result ) {
 				++$successful;
-			} elseif ( in_array( $status, array( 'failure', 'fatal', 'rollback' ), true ) ) {
-				$result = 'failure';
+			} elseif ( 'failure' === $result ) {
 				++$failed;
 			} else {
-				continue;
+				++$skipped;
 			}
 
 			$items[] = array(
@@ -464,8 +482,9 @@ class Table_Logs extends Tables {
 				'result'       => $result,
 			);
 
-			if ( isset( $row['date'] ) && is_string( $row['date'] ) && '' !== $row['date'] ) {
-				$date = $row['date'];
+			$stored_date = isset( $row['date'] ) ? $row['date'] : '';
+			if ( in_array( $result, array( 'success', 'failure' ), true ) && is_string( $stored_date ) && '' !== $stored_date ) {
+				$date = $stored_date;
 			}
 		}
 
@@ -478,8 +497,36 @@ class Table_Logs extends Tables {
 			'date'       => $date,
 			'successful' => $successful,
 			'failed'     => $failed,
+			'skipped'    => $skipped,
 			'items'      => $items,
 		);
+	}
+
+	/**
+	 * Result label for one row in the latest install batch.
+	 *
+	 * @param string $status Stored update_status.
+	 * @param string $raw    Stored notes, used to tell a version skip from a patch hold.
+	 * @return string|null success, failure, skipped, delayed, patches, or null when the row is left out.
+	 */
+	private static function outcome_result( string $status, string $raw ): ?string {
+		if ( in_array( $status, self::SUCCESS_STATUSES, true ) ) {
+			return 'success';
+		}
+
+		if ( in_array( $status, array( 'failure', 'fatal', 'rollback' ), true ) ) {
+			return 'failure';
+		}
+
+		if ( 'delayed' === $status ) {
+			return 'delayed';
+		}
+
+		if ( 'skipped' === $status ) {
+			return Functions::skip_result_from_notes( $raw );
+		}
+
+		return null;
 	}
 
 	/**

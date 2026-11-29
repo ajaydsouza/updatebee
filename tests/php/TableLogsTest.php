@@ -649,11 +649,30 @@ class TableLogsTest extends TestCase {
 						'date'          => '2026-11-28 03:17:00',
 					),
 					array(
+						'name'          => 'Patch Plugin',
+						'from_version'  => '3.0.0',
+						'to_version'    => '4.0.0',
+						'update_type'   => 'plugin',
+						'update_status' => 'skipped',
+						'raw'           => '',
+						'date'          => '2026-11-28 03:18:00',
+					),
+					array(
+						'name'          => 'Version Plugin',
+						'from_version'  => '1.0.0',
+						'to_version'    => '1.2.0',
+						'update_type'   => 'plugin',
+						'update_status' => 'skipped',
+						'raw'           => "updatebee-reason:version\nThis version was skipped.",
+						'date'          => '2026-11-28 03:19:00',
+					),
+					array(
 						'name'          => 'Waiting Plugin',
 						'from_version'  => '2.0.0',
 						'to_version'    => '2.1.0',
 						'update_type'   => 'plugin',
 						'update_status' => 'delayed',
+						'raw'           => '',
 						'date'          => '2026-11-28 04:00:00',
 					),
 				);
@@ -668,12 +687,13 @@ class TableLogsTest extends TestCase {
 		$this->assertSame( '2026-11-28 03:17:00', $batch['date'] );
 		$this->assertSame( 2, $batch['successful'] );
 		$this->assertSame( 1, $batch['failed'] );
+		$this->assertSame( 3, $batch['skipped'] );
 		$this->assertSame(
-			array( 'Hello Dolly', 'Akismet', 'WordPress' ),
+			array( 'Hello Dolly', 'Akismet', 'WordPress', 'Patch Plugin', 'Version Plugin', 'Waiting Plugin' ),
 			array_column( $batch['items'], 'name' )
 		);
 		$this->assertSame(
-			array( 'success', 'failure', 'success' ),
+			array( 'success', 'failure', 'success', 'patches', 'skipped', 'delayed' ),
 			array_column( $batch['items'], 'result' )
 		);
 		$this->assertStringContainsString( 'ORDER BY id DESC LIMIT 1', $wpdb->queries[0] );

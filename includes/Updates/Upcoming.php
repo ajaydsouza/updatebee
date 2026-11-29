@@ -582,7 +582,7 @@ class Upcoming {
 	}
 
 	/**
-	 * Newest logged install, with each row marked success or failure.
+	 * Newest logged install, with each row marked success, failure, or a skip reason.
 	 *
 	 * Log dates are stored with current_time( 'mysql' ), which is already in
 	 * the site timezone. mysql2date() formats that value through wp_date().
@@ -604,6 +604,7 @@ class Upcoming {
 			'time'       => self::format_mysql_local( $stored, 'time_format', 'g:i a' ),
 			'successful' => isset( $batch['successful'] ) ? absint( $batch['successful'] ) : 0,
 			'failed'     => isset( $batch['failed'] ) ? absint( $batch['failed'] ) : 0,
+			'skipped'    => isset( $batch['skipped'] ) ? absint( $batch['skipped'] ) : 0,
 			'items'      => $items,
 		);
 	}

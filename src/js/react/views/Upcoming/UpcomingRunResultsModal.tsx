@@ -4,7 +4,8 @@
 import { Modal } from '@wordpress/components';
 import { __ } from '@wordpress/i18n';
 
-export type UpcomingRunResult = 'success' | 'failure';
+export type UpcomingRunResult =
+	'success' | 'failure' | 'skipped' | 'delayed' | 'patches';
 
 export type UpcomingRunResultItem = {
 	name: string;
@@ -31,6 +32,45 @@ const versionLabel = ( item: UpcomingRunResultItem ): string => {
 	}
 
 	return item.to_version || item.from_version;
+};
+
+/**
+ * Result label for one row in the last run.
+ *
+ * @param result Stored result.
+ */
+const resultLabel = ( result: UpcomingRunResult ): string => {
+	switch ( result ) {
+		case 'success':
+			return __( 'Successful', 'updatebee' );
+		case 'failure':
+			return __( 'Failed', 'updatebee' );
+		case 'skipped':
+			return __( 'Skipped', 'updatebee' );
+		case 'delayed':
+			return __( 'Skipped - Delayed', 'updatebee' );
+		case 'patches':
+			return __( 'Skipped - Patches Only', 'updatebee' );
+		default:
+			return '';
+	}
+};
+
+/**
+ * Color class for a last-run result.
+ *
+ * @param result Stored result.
+ */
+const resultClassName = ( result: UpcomingRunResult ): string => {
+	if ( 'success' === result ) {
+		return 'updatebee-upcoming-result-success';
+	}
+
+	if ( 'failure' === result ) {
+		return 'updatebee-upcoming-result-failure';
+	}
+
+	return 'updatebee-upcoming-result-skipped';
 };
 
 /**
@@ -61,8 +101,6 @@ const UpcomingRunResultsModal = ( props: UpcomingRunResultsModalProps ) => {
 				</thead>
 				<tbody>
 					{ items.map( ( item, index ) => {
-						const succeeded = 'success' === item.result;
-
 						return (
 							<tr
 								key={ `${ item.update_type }:${ item.name }:${ item.to_version }:${ index }` }
@@ -71,15 +109,11 @@ const UpcomingRunResultsModal = ( props: UpcomingRunResultsModalProps ) => {
 								<td>{ versionLabel( item ) }</td>
 								<td>
 									<span
-										className={
-											succeeded
-												? 'updatebee-upcoming-result-success'
-												: 'updatebee-upcoming-result-failure'
-										}
+										className={ resultClassName(
+											item.result
+										) }
 									>
-										{ succeeded
-											? __( 'Successful', 'updatebee' )
-											: __( 'Failed', 'updatebee' ) }
+										{ resultLabel( item.result ) }
 									</span>
 								</td>
 							</tr>

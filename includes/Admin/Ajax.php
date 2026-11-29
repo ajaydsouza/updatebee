@@ -1262,7 +1262,7 @@ class Ajax {
 
 		wp_send_json_success(
 			array(
-				'Notes'      => $raw,
+				'Notes'      => Functions::strip_skip_reason( $raw ),
 				'Stacktrace' => Logs::format_stacktrace_for_display( $stacktrace ),
 			)
 		);

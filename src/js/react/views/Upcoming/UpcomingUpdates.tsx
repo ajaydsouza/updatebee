@@ -37,6 +37,12 @@ import { getUpcomingActions } from './upcoming-actions';
 
 const DELAY_SAVED_EVENT = 'updatebee-delay-saved';
 
+const skippedIcon = (
+	<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+		<path d="M 22.771484 8 C 10.241643 8 5.1074219 20.943359 5.1074219 20.943359 A 1.50015 1.50015 0 1 0 7.8925781 22.056641 C 7.8925781 22.056641 12.331325 11 22.771484 11 C 30.28751 11 35.193851 16.763345 37.361328 20 L 32.5 20 A 1.50015 1.50015 0 1 0 32.5 23 L 41.5 23 A 1.50015 1.50015 0 0 0 43 21.5 L 43 12.5 A 1.50015 1.50015 0 0 0 41.476562 10.978516 A 1.50015 1.50015 0 0 0 40 12.5 L 40 18.523438 C 37.58816 14.823063 31.910736 8 22.771484 8 z M 7.5 28 C 5.57 28 4 29.57 4 31.5 L 4 36.5 C 4 38.43 5.57 40 7.5 40 L 12.5 40 C 14.43 40 16 38.43 16 36.5 L 16 31.5 C 16 29.57 14.43 28 12.5 28 L 7.5 28 z M 21.5 28 C 19.57 28 18 29.57 18 31.5 L 18 36.5 C 18 38.43 19.57 40 21.5 40 L 26.5 40 C 28.43 40 30 38.43 30 36.5 L 30 31.5 C 30 29.57 28.43 28 26.5 28 L 21.5 28 z M 35.5 28 C 33.57 28 32 29.57 32 31.5 L 32 36.5 C 32 38.43 33.57 40 35.5 40 L 40.5 40 C 42.43 40 44 38.43 44 36.5 L 44 31.5 C 44 29.57 42.43 28 40.5 28 L 35.5 28 z" />
+	</svg>
+);
+
 type Readiness =
 	| 'blocked'
 	| 'skipped'
@@ -83,6 +89,7 @@ export type UpcomingItem = {
 type LastRun = RunMoment & {
 	successful: number;
 	failed: number;
+	skipped: number;
 	items: UpcomingRunResultItem[];
 };
 
@@ -352,7 +359,11 @@ const normalizeLastRun = ( value: unknown ): LastRun | null => {
 					!! item &&
 					'object' === typeof item &&
 					'string' === typeof item.name &&
-					( 'success' === item.result || 'failure' === item.result )
+					( 'success' === item.result ||
+						'failure' === item.result ||
+						'skipped' === item.result ||
+						'delayed' === item.result ||
+						'patches' === item.result )
 			)
 		: [];
 
@@ -364,6 +375,7 @@ const normalizeLastRun = ( value: unknown ): LastRun | null => {
 		...moment,
 		successful: normalizeDays( candidate.successful ),
 		failed: normalizeDays( candidate.failed ),
+		skipped: normalizeDays( candidate.skipped ),
 		items,
 	};
 };
@@ -891,6 +903,23 @@ const UpcomingUpdates = () => {
 												'updatebee'
 											),
 											lastRun.successful
+										) }
+									</span>
+								) }
+								{ 0 < lastRun.skipped && (
+									<span className="updatebee-upcoming-run-status updatebee-upcoming-run-status-skipped">
+										<span aria-hidden="true">
+											{ skippedIcon }
+										</span>
+										{ sprintf(
+											/* translators: %d: number of updates that were skipped. */
+											_n(
+												'%d skipped',
+												'%d skipped',
+												lastRun.skipped,
+												'updatebee'
+											),
+											lastRun.skipped
 										) }
 									</span>
 								) }

@@ -22,6 +22,16 @@ use UpdateBee\Updates\Version_Controlled;
 class Functions {
 
 	/**
+	 * Notes marker for an explicit version skip.
+	 */
+	public const SKIP_REASON_VERSION = 'updatebee-reason:version';
+
+	/**
+	 * Notes marker for a patches-only hold.
+	 */
+	public const SKIP_REASON_PATCHES = 'updatebee-reason:patches';
+
+	/**
 	 * Checks if the plugin is on a multisite install.
 	 *
 	 * @since 1.0.0
@@ -1134,16 +1144,94 @@ class Functions {
 		}
 
 		$name  = self::get_auto_update_log_name( $id, $type );
-		$notes = sprintf(
-			/* translators: 1: Reason text, 2: Installed version, 3: Offered version. */
-			__( 'Automatic update skipped: %1$s (installed: %2$s, offered: %3$s).', 'updatebee' ),
-			$reason,
-			$current_version,
-			$new_version
+		$notes = self::prefix_skip_reason(
+			self::SKIP_REASON_PATCHES,
+			sprintf(
+				/* translators: 1: Reason text, 2: Installed version, 3: Offered version. */
+				__( 'Automatic update skipped: %1$s (installed: %2$s, offered: %3$s).', 'updatebee' ),
+				$reason,
+				$current_version,
+				$new_version
+			)
 		);
 
 		$logs = new Logs();
 		$logs->insert_log( $name, $id, 0, $current_version, $new_version, 'automatic', $type, 'skipped', $notes );
+	}
+
+	/**
+	 * Log an explicit version skip during an open automatic update run.
+	 *
+	 * @param string $id          Plugin file or theme stylesheet.
+	 * @param string $type        plugin|theme.
+	 * @param string $new_version Offered version.
+	 */
+	public static function log_version_skipped( string $id, string $type, string $new_version ): void {
+		if ( 'plugin' !== $type && 'theme' !== $type ) {
+			return;
+		}
+
+		if ( null === Logs::current_batch_id() || '' === $new_version ) {
+			return;
+		}
+
+		$current_version = 'plugin' === $type ? self::get_plugin_current_version( $id ) : self::get_theme_current_version( $id );
+		if ( self::has_existing_auto_log( $id, $type, 'skipped', $new_version ) ) {
+			return;
+		}
+
+		$name  = self::get_auto_update_log_name( $id, $type );
+		$notes = self::prefix_skip_reason(
+			self::SKIP_REASON_VERSION,
+			sprintf(
+				/* translators: 1: Installed version, 2: Offered version. */
+				__( 'Automatic update skipped: this version was skipped (installed: %1$s, offered: %2$s).', 'updatebee' ),
+				$current_version,
+				$new_version
+			)
+		);
+
+		$logs = new Logs();
+		$logs->insert_log( $name, $id, 0, $current_version, $new_version, 'automatic', $type, 'skipped', $notes );
+	}
+
+	/**
+	 * Put a machine-readable skip reason on the first line of log notes.
+	 *
+	 * @param string $reason Skip reason marker.
+	 * @param string $notes  Human-readable notes.
+	 * @return string Notes with the marker.
+	 */
+	public static function prefix_skip_reason( string $reason, string $notes ): string {
+		return $reason . "\n" . $notes;
+	}
+
+	/**
+	 * Remove a skip-reason marker before notes are shown.
+	 *
+	 * @param string $notes Stored notes.
+	 * @return string Notes without the marker line.
+	 */
+	public static function strip_skip_reason( string $notes ): string {
+		$stripped = preg_replace( '/\Aupdatebee-reason:(?:version|patches)\R?/', '', $notes, 1 );
+
+		return is_string( $stripped ) ? $stripped : $notes;
+	}
+
+	/**
+	 * Whether a skipped log row is an explicit version skip or a patches-only hold.
+	 *
+	 * Unmarked rows are patch holds. That is the only skipped status written before version skips.
+	 *
+	 * @param string $notes Stored notes.
+	 * @return string skipped or patches.
+	 */
+	public static function skip_result_from_notes( string $notes ): string {
+		if ( str_starts_with( $notes, self::SKIP_REASON_VERSION ) ) {
+			return 'skipped';
+		}
+
+		return 'patches';
 	}
 
 	/**

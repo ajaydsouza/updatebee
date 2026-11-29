@@ -78,12 +78,12 @@
 
 .updatebee-upcoming-summary-meta {
 	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 12px;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 4px;
 	margin: 0;
 	color: #1d2327;
-	font-size: 13px;
+	font-size: 14px;
 	line-height: 1.4;
 }
 
@@ -94,14 +94,18 @@
 
 	svg {
 		display: block;
-		width: 18px;
-		height: 18px;
+		width: 24px;
+		height: 24px;
 		fill: currentcolor;
 	}
 }
 
 .updatebee-upcoming-run-status-success {
 	color: #008a20;
+}
+
+.updatebee-upcoming-run-status-skipped {
+	color: #646970;
 }
 
 .updatebee-upcoming-status {
@@ -184,6 +188,10 @@
 
 .updatebee-upcoming-result-failure {
 	color: #b32d2e;
+}
+
+.updatebee-upcoming-result-skipped {
+	color: #646970;
 }
 
 @media (max-width: 782px) {
