@@ -707,6 +707,8 @@ class Settings_Transfer {
 				return self::parse_translation_list( $value );
 			case 'feature_list':
 				return self::parse_feature_list( $value );
+			case 'default_screen':
+				return self::parse_default_screen( $value );
 			case 'email_list':
 				return self::parse_email_list( $value );
 			case 'plugin_version_map':
@@ -1067,6 +1069,7 @@ class Settings_Transfer {
 			'auto_update_translations'         => 'translation_list',
 			'blocked_translations'             => 'translation_list',
 			'hidden_features'                  => 'feature_list',
+			'default_screen'                   => 'default_screen',
 			'enable_core_emails'               => 'bool',
 			'core_email_recipients'            => 'email_list',
 			'clear_logs_days'                  => 'days',
@@ -1370,6 +1373,20 @@ class Settings_Transfer {
 		}
 
 		return Feature_Visibility::sanitize_hidden_features( $value );
+	}
+
+	/**
+	 * Validate the screen UpdateBee opens on.
+	 *
+	 * @param mixed $value Raw value.
+	 * @return string|\WP_Error dashboard or upcoming.
+	 */
+	private static function parse_default_screen( $value ) {
+		if ( ! is_string( $value ) || ! in_array( $value, Feature_Visibility::DEFAULT_SCREENS, true ) ) {
+			return self::rejected();
+		}
+
+		return $value;
 	}
 
 	/**

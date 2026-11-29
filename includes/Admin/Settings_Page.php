@@ -52,7 +52,7 @@ class Settings_Page {
 		}
 
 		if ( is_string( $tab ) && Feature_Visibility::is_tab_hidden( $tab ) ) {
-			wp_safe_redirect( Functions::get_settings_url( 'dashboard' ) );
+			wp_safe_redirect( Functions::get_settings_url( Feature_Visibility::get_default_tab() ) );
 			exit;
 		}
 	}
@@ -130,11 +130,12 @@ class Settings_Page {
 			return;
 		}
 
-		$tab_html   = '<nav class="nav-tab-wrapper">';
-		$tabs_count = count( $tabs );
-		$active_tab = Functions::get_admin_tab();
+		$tab_html    = '<nav class="nav-tab-wrapper">';
+		$tabs_count  = count( $tabs );
+		$default_tab = Feature_Visibility::get_default_tab();
+		$active_tab  = Functions::get_admin_tab();
 		if ( null === $active_tab ) {
-			$active_tab = 'dashboard';
+			$active_tab = $default_tab;
 		}
 
 		$is_tab_match = false;
@@ -149,7 +150,7 @@ class Settings_Page {
 		}
 
 		if ( ! $is_tab_match ) {
-			$active_tab = 'dashboard';
+			$active_tab = $default_tab;
 		}
 
 		$do_action = false;
@@ -163,7 +164,7 @@ class Settings_Page {
 			if ( $active_tab === $tab_get ) {
 				$classes[] = 'nav-tab-active';
 				$do_action = isset( $tab['action'] ) ? (string) $tab['action'] : false;
-			} elseif ( ! $is_tab_match && 'dashboard' === $tab_get ) {
+			} elseif ( ! $is_tab_match && $default_tab === $tab_get ) {
 				$classes[] = 'nav-tab-active';
 				$do_action = isset( $tab['action'] ) ? (string) $tab['action'] : false;
 			}
@@ -218,8 +219,8 @@ class Settings_Page {
 		 */
 		$sub_tabs = apply_filters( 'updatebee_admin_sub_tabs', array(), $current_tab, $current_sub_tab );
 
-		if ( null === $current_tab && null === $current_sub_tab ) {
-			$current_tab = 'dashboard';
+		if ( ( null === $current_tab && null === $current_sub_tab ) || ! $is_tab_match ) {
+			$current_tab = $default_tab;
 		}
 
 		if ( is_array( $sub_tabs ) && ! empty( $sub_tabs ) ) {
@@ -353,7 +354,11 @@ class Settings_Page {
 			);
 		}
 
-		if ( null === Functions::get_admin_tab() || 'dashboard' === Functions::get_admin_tab() ) {
+		$notice_tab = Functions::get_admin_tab();
+		if ( null === $notice_tab ) {
+			$notice_tab = Feature_Visibility::get_default_tab();
+		}
+		if ( 'dashboard' === $notice_tab ) {
 			self::show_automatic_updater_override();
 		}
 
@@ -396,7 +401,7 @@ class Settings_Page {
 			);
 		}
 
-		wp_safe_redirect( Functions::get_settings_url() );
+		wp_safe_redirect( Functions::get_settings_url( 'dashboard' ) );
 		exit;
 	}
 

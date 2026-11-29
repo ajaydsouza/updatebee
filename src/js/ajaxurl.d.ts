@@ -155,6 +155,7 @@ interface UpdateBeeAdvanced {
 	adminBarShowAdmin: boolean;
 	adminBarShowFrontend: boolean;
 	hiddenFeatures: string[];
+	defaultScreen: string;
 	pluginName: string;
 	brandingLocked?: boolean;
 	brandingSaveNonce?: string;

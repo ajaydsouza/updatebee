@@ -106,6 +106,7 @@ class Options {
 			'admin_bar_show_frontend'             => true,
 			'automatic_updater_disabled_override' => false,
 			'hidden_features'                     => array(),
+			'default_screen'                      => 'dashboard',
 		);
 
 		/**

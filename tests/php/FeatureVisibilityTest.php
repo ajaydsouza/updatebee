@@ -76,4 +76,134 @@ class FeatureVisibilityTest extends TestCase {
 			array_column( $filtered, 'get' )
 		);
 	}
+
+	/**
+	 * The landing screen stays on Settings until Upcoming is chosen.
+	 */
+	public function test_default_tab_is_dashboard_until_upcoming_is_selected(): void {
+		$this->stub_visibility_options( array() );
+
+		$this->assertSame( 'dashboard', Feature_Visibility::get_default_tab() );
+		$this->assertSame( 'dashboard', Feature_Visibility::sanitize_default_screen( 'plugins' ) );
+		$this->assertSame( 'dashboard', Feature_Visibility::sanitize_default_screen( array( 'upcoming' ) ) );
+
+		Options::flush_cache();
+		$this->stub_visibility_options(
+			array(
+				'default_screen' => 'upcoming',
+			)
+		);
+
+		$this->assertSame( 'upcoming', Feature_Visibility::get_default_tab() );
+	}
+
+	/**
+	 * Choosing Upcoming moves that tab ahead of Settings.
+	 */
+	public function test_filter_admin_tabs_puts_upcoming_first_when_it_is_the_default(): void {
+		$this->stub_visibility_options(
+			array(
+				'default_screen' => 'upcoming',
+			)
+		);
+
+		$filtered = ( new Feature_Visibility() )->filter_admin_tabs( $this->sample_tabs() );
+
+		$this->assertSame(
+			array( 'upcoming', 'dashboard', 'plugins', 'themes', 'logs', 'advanced', 'tools' ),
+			array_column( $filtered, 'get' )
+		);
+	}
+
+	/**
+	 * Hide Upcoming does not remove the tab while the dropdown still selects it.
+	 */
+	public function test_hidden_upcoming_stays_visible_and_first_when_it_is_the_default(): void {
+		$this->stub_visibility_options(
+			array(
+				'hidden_features' => array( 'upcoming', 'tools' ),
+				'default_screen'  => 'upcoming',
+			)
+		);
+
+		$this->assertFalse( Feature_Visibility::is_hidden( 'upcoming' ) );
+		$this->assertFalse( Feature_Visibility::is_tab_hidden( 'upcoming' ) );
+		$this->assertTrue( Feature_Visibility::is_hidden( 'tools' ) );
+
+		$filtered = ( new Feature_Visibility() )->filter_admin_tabs( $this->sample_tabs() );
+
+		$this->assertSame(
+			array( 'upcoming', 'dashboard', 'plugins', 'themes', 'logs', 'advanced' ),
+			array_column( $filtered, 'get' )
+		);
+	}
+
+	/**
+	 * Settings can be removed once Upcoming is the screen UpdateBee opens on.
+	 */
+	public function test_settings_tab_can_be_hidden_when_upcoming_is_the_default(): void {
+		$this->stub_visibility_options(
+			array(
+				'hidden_features' => array( 'settings' ),
+				'default_screen'  => 'upcoming',
+			)
+		);
+
+		$this->assertTrue( Feature_Visibility::is_hidden( 'settings' ) );
+		$this->assertTrue( Feature_Visibility::is_tab_hidden( 'dashboard' ) );
+
+		$filtered = ( new Feature_Visibility() )->filter_admin_tabs( $this->sample_tabs() );
+
+		$this->assertSame(
+			array( 'upcoming', 'plugins', 'themes', 'logs', 'advanced', 'tools' ),
+			array_column( $filtered, 'get' )
+		);
+	}
+
+	/**
+	 * Settings stays visible while it is the default screen.
+	 */
+	public function test_settings_tab_stays_visible_when_it_is_the_default(): void {
+		$this->stub_visibility_options(
+			array(
+				'hidden_features' => array( 'settings' ),
+				'default_screen'  => 'dashboard',
+			)
+		);
+
+		$this->assertFalse( Feature_Visibility::is_hidden( 'settings' ) );
+		$this->assertFalse( Feature_Visibility::is_tab_hidden( 'dashboard' ) );
+	}
+
+	/**
+	 * Stub option reads used by visibility checks.
+	 *
+	 * @param array<string, mixed> $stored Stored option overrides.
+	 */
+	private function stub_visibility_options( array $stored ): void {
+		MonkeyFunctions\when( 'apply_filters' )->returnArg( 2 );
+		MonkeyFunctions\when( 'wp_parse_args' )->alias(
+			static function ( $args, $defaults ) {
+				return array_merge( $defaults, is_array( $args ) ? $args : array() );
+			}
+		);
+		MonkeyFunctions\when( 'get_site_option' )->justReturn( $stored );
+		MonkeyFunctions\when( 'sanitize_key' )->alias(
+			static function ( $key ) {
+				return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $key ) );
+			}
+		);
+	}
+
+	/**
+	 * Tabs in the order they are registered, with Upcoming after Settings.
+	 *
+	 * @return array<int, array{get: string}> Admin tabs.
+	 */
+	private function sample_tabs(): array {
+		return array_map(
+			static fn( $tab ) => array( 'get' => $tab ),
+			array( 'dashboard', 'upcoming', 'plugins', 'themes', 'logs', 'advanced', 'tools' )
+		);
+	}
 }

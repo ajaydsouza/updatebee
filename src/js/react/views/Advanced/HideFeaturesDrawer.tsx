@@ -1,7 +1,7 @@
 /**
  * Advanced card and drawer for hiding admin screens.
  */
-import { ToggleControl } from '@wordpress/components';
+import { SelectControl, ToggleControl } from '@wordpress/components';
 import { useCallback, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 import { cog } from '@wordpress/icons';
@@ -12,6 +12,7 @@ import type { SnackbarType } from './AdvancedFooter';
 type HideFeaturesDrawerProps = {
 	disabled: boolean;
 	savedFeatures: string[];
+	savedDefaultScreen: string;
 	onSavingChange: ( isSaving: boolean ) => void;
 	onSnackbar: ( message: string, type: SnackbarType ) => void;
 };
@@ -19,9 +20,56 @@ type HideFeaturesDrawerProps = {
 type HiddenFeaturesPayload = {
 	message?: string;
 	hidden_features?: string[];
+	default_screen?: string;
+};
+
+type DefaultScreen = 'dashboard' | 'upcoming';
+
+const DEFAULT_SCREEN_OPTIONS = [
+	{
+		label: __( 'Settings', 'updatebee' ),
+		value: 'dashboard',
+	},
+	{
+		label: __( 'Upcoming Updates', 'updatebee' ),
+		value: 'upcoming',
+	},
+] as const;
+
+/**
+ * Keep the default screen on the two supported choices.
+ *
+ * @param screen Saved or drafted screen.
+ * @return dashboard or upcoming.
+ */
+const normalizeDefaultScreen = ( screen: string ): DefaultScreen => {
+	return 'upcoming' === screen ? 'upcoming' : 'dashboard';
+};
+
+/**
+ * Drop the default screen from the hidden list.
+ *
+ * Settings can be hidden only while Upcoming is the default screen.
+ *
+ * @param features Hidden feature keys.
+ * @param screen   Chosen default screen.
+ * @return Feature keys that can stay hidden.
+ */
+const featuresForDefaultScreen = (
+	features: readonly string[],
+	screen: DefaultScreen
+): string[] => {
+	const lockedFeature = 'upcoming' === screen ? 'upcoming' : 'settings';
+
+	return features.filter( ( feature ) => lockedFeature !== feature );
 };
 
 const HIDDEN_FEATURE_OPTIONS = [
+	{
+		key: 'settings',
+		label: __( 'Hide Settings', 'updatebee' ),
+		name: __( 'Settings', 'updatebee' ),
+	},
 	{
 		key: 'upcoming',
 		label: __( 'Hide Upcoming', 'updatebee' ),
@@ -77,25 +125,69 @@ const formatHiddenSummary = ( features: readonly string[] ): string => {
 };
 
 /**
+ * Name of the screen UpdateBee opens on.
+ *
+ * @param screen Saved screen key.
+ * @return Summary text.
+ */
+const formatDefaultScreenSummary = ( screen: string ): string => {
+	const name =
+		'upcoming' === screen
+			? __( 'Upcoming Updates', 'updatebee' )
+			: __( 'Settings', 'updatebee' );
+
+	return sprintf(
+		/* translators: %s: default screen name. */
+		__( 'Default screen: %s.', 'updatebee' ),
+		name
+	);
+};
+
+/**
  * Hide Features card with a gear that opens the settings drawer.
  *
  * @param props Saved features and save callbacks.
  */
 const HideFeaturesDrawer = ( props: HideFeaturesDrawerProps ) => {
-	const { disabled, savedFeatures, onSavingChange, onSnackbar } = props;
+	const {
+		disabled,
+		savedFeatures,
+		savedDefaultScreen,
+		onSavingChange,
+		onSnackbar,
+	} = props;
 	const [ isOpen, setIsOpen ] = useState( false );
 	const [ isSaving, setIsSaving ] = useState( false );
-	const [ draftFeatures, setDraftFeatures ] = useState< string[] >( () => [
-		...savedFeatures,
-	] );
-	const hiddenSummary = formatHiddenSummary( savedFeatures );
+	const [ draftFeatures, setDraftFeatures ] = useState< string[] >( () =>
+		featuresForDefaultScreen(
+			savedFeatures,
+			normalizeDefaultScreen( savedDefaultScreen )
+		)
+	);
+	const [ draftDefaultScreen, setDraftDefaultScreen ] =
+		useState< DefaultScreen >( () =>
+			normalizeDefaultScreen( savedDefaultScreen )
+		);
+	const hiddenSummary = formatHiddenSummary(
+		featuresForDefaultScreen(
+			savedFeatures,
+			normalizeDefaultScreen( savedDefaultScreen )
+		)
+	);
+	const defaultScreenSummary = formatDefaultScreenSummary(
+		normalizeDefaultScreen( savedDefaultScreen )
+	);
 
 	/**
 	 * Revert drawer drafts to the last saved values.
 	 */
 	const resetDraft = useCallback( () => {
-		setDraftFeatures( [ ...savedFeatures ] );
-	}, [ savedFeatures ] );
+		const nextScreen = normalizeDefaultScreen( savedDefaultScreen );
+		setDraftFeatures(
+			featuresForDefaultScreen( savedFeatures, nextScreen )
+		);
+		setDraftDefaultScreen( nextScreen );
+	}, [ savedDefaultScreen, savedFeatures ] );
 
 	/**
 	 * Open or close the drawer and revert unsaved edits.
@@ -146,6 +238,7 @@ const HideFeaturesDrawer = ( props: HideFeaturesDrawerProps ) => {
 			{
 				nonce: updatebeeAdvanced.saveNonce,
 				hidden_features: JSON.stringify( draftFeatures ),
+				default_screen: draftDefaultScreen,
 			}
 		)
 			.then( () => {
@@ -161,7 +254,14 @@ const HideFeaturesDrawer = ( props: HideFeaturesDrawerProps ) => {
 				setIsSaving( false );
 				onSavingChange( false );
 			} );
-	}, [ disabled, draftFeatures, isSaving, onSavingChange, onSnackbar ] );
+	}, [
+		disabled,
+		draftDefaultScreen,
+		draftFeatures,
+		isSaving,
+		onSavingChange,
+		onSnackbar,
+	] );
 
 	return (
 		<Drawer.Root
@@ -195,7 +295,7 @@ const HideFeaturesDrawer = ( props: HideFeaturesDrawerProps ) => {
 				<Card.Content className="updatebee-advanced-card-content">
 					<p className="updatebee-advanced-card-description">
 						{ __(
-							'Choose which screens and cards to hide from the UpdateBee admin area. Settings, Logs, Plugins, Themes, and Advanced are always available.',
+							'Choose which screens and cards to hide from the UpdateBee admin area. Logs, Plugins, Themes, and Advanced are always available.',
 							'updatebee'
 						) }
 					</p>
@@ -204,6 +304,9 @@ const HideFeaturesDrawer = ( props: HideFeaturesDrawerProps ) => {
 							{ hiddenSummary }
 						</p>
 					) }
+					<p className="updatebee-advanced-keywords-preview">
+						{ defaultScreenSummary }
+					</p>
 				</Card.Content>
 			</Card.Root>
 			<Drawer.Popup
@@ -220,12 +323,22 @@ const HideFeaturesDrawer = ( props: HideFeaturesDrawerProps ) => {
 				<Drawer.Content>
 					<Drawer.Description>
 						{ __(
-							'Choose which screens and cards to hide from the UpdateBee admin area. Settings, Logs, Plugins, Themes, and Advanced are always available.',
+							'Choose which screens and cards to hide from the UpdateBee admin area. Logs, Plugins, Themes, and Advanced are always available.',
 							'updatebee'
 						) }
 					</Drawer.Description>
 					<div className="updatebee-advanced-keywords-fields">
-						{ HIDDEN_FEATURE_OPTIONS.map( ( feature ) => (
+						{ HIDDEN_FEATURE_OPTIONS.filter( ( feature ) => {
+							if ( 'settings' === feature.key ) {
+								return 'upcoming' === draftDefaultScreen;
+							}
+
+							if ( 'upcoming' === feature.key ) {
+								return 'upcoming' !== draftDefaultScreen;
+							}
+
+							return true;
+						} ).map( ( feature ) => (
 							<ToggleControl
 								key={ feature.key }
 								label={ feature.label }
@@ -238,6 +351,33 @@ const HideFeaturesDrawer = ( props: HideFeaturesDrawerProps ) => {
 								} }
 							/>
 						) ) }
+						<div className="updatebee-advanced-default-screen">
+							<h3 className="updatebee-advanced-default-screen-heading">
+								{ __( 'Default screen', 'updatebee' ) }
+							</h3>
+							<SelectControl
+								label={ __( 'Default screen', 'updatebee' ) }
+								hideLabelFromVision
+								value={ draftDefaultScreen }
+								options={ [ ...DEFAULT_SCREEN_OPTIONS ] }
+								disabled={ isSaving }
+								help={ __(
+									'This is the first tab and the screen shown when UpdateBee opens.',
+									'updatebee'
+								) }
+								onChange={ ( value: string ) => {
+									const nextScreen =
+										normalizeDefaultScreen( value );
+									setDraftDefaultScreen( nextScreen );
+									setDraftFeatures( ( current ) =>
+										featuresForDefaultScreen(
+											current,
+											nextScreen
+										)
+									);
+								} }
+							/>
+						</div>
 					</div>
 				</Drawer.Content>
 				<Drawer.Footer className="updatebee-advanced-keywords-footer">

@@ -81,6 +81,10 @@ const AdvancedMain = () => {
 	const hiddenFeatures = Array.isArray( updatebeeAdvanced.hiddenFeatures )
 		? updatebeeAdvanced.hiddenFeatures
 		: [];
+	const defaultScreen =
+		'upcoming' === updatebeeAdvanced.defaultScreen
+			? 'upcoming'
+			: 'dashboard';
 
 	const isBusy =
 		isSaving ||
@@ -464,6 +468,7 @@ const AdvancedMain = () => {
 						isDeactivating
 					}
 					savedFeatures={ hiddenFeatures }
+					savedDefaultScreen={ defaultScreen }
 					onSavingChange={ setIsSavingFeatures }
 					onSnackbar={ showSnackbar }
 				/>

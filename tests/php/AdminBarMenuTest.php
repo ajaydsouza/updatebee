@@ -197,6 +197,7 @@ class AdminBarMenuTest extends TestCase {
 				return 'https://example.com/wp-admin/' . ltrim( (string) $path, '/' );
 			}
 		);
+		MonkeyFunctions\when( 'sanitize_key' )->returnArg( 1 );
 		MonkeyFunctions\when( 'sanitize_title' )->returnArg( 1 );
 		MonkeyFunctions\when( 'add_query_arg' )->alias(
 			static function ( $args, $url ) {

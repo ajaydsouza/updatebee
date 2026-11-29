@@ -2865,6 +2865,30 @@ class Ajax {
 			$to_save['hidden_features'] = Feature_Visibility::sanitize_hidden_features( $hidden_features );
 		}
 
+		if ( isset( $_POST['default_screen'] ) ) {
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Screen is allowlisted below.
+			$raw_default_screen = wp_unslash( $_POST['default_screen'] );
+			if ( is_array( $raw_default_screen ) ) {
+				wp_send_json_error(
+					array(
+						'message' => __( 'The default screen could not be saved.', 'updatebee' ),
+					)
+				);
+			}
+
+			$to_save['default_screen'] = Feature_Visibility::sanitize_default_screen( (string) $raw_default_screen );
+		}
+
+		if (
+			isset( $to_save['default_screen'], $to_save['hidden_features'] )
+			&& is_array( $to_save['hidden_features'] )
+		) {
+			$locked_feature             = 'upcoming' === $to_save['default_screen'] ? 'upcoming' : 'settings';
+			$to_save['hidden_features'] = array_values(
+				array_diff( $to_save['hidden_features'], array( $locked_feature ) )
+			);
+		}
+
 		$admin_bar_keys = array(
 			Admin_Bar_Menu::OPTION_ENABLED,
 			Admin_Bar_Menu::OPTION_SHOW_ADMIN,
@@ -2977,6 +3001,10 @@ class Ajax {
 
 		if ( isset( $to_save['hidden_features'] ) ) {
 			$response['hidden_features'] = $to_save['hidden_features'];
+		}
+
+		if ( isset( $to_save['default_screen'] ) ) {
+			$response['default_screen'] = $to_save['default_screen'];
 		}
 
 		foreach ( $admin_bar_keys as $admin_bar_key ) {
