@@ -367,7 +367,11 @@ class Upcoming {
 		if ( null !== $eligible && ( null === $run || $eligible > $run ) ) {
 			return array(
 				'bucket' => 'waiting',
-				'label'  => self::format_time( $eligible ),
+				'label'  => sprintf(
+					/* translators: %s: date and time the update can install. */
+					__( 'Delayed until %s', 'updatebee' ),
+					self::format_time( $eligible )
+				),
 			);
 		}
 
@@ -380,7 +384,11 @@ class Upcoming {
 
 		return array(
 			'bucket' => 'eligible',
-			'label'  => self::format_time( $run ),
+			'label'  => sprintf(
+				/* translators: %s: date and time of the next automatic install. */
+				__( 'Scheduled for %s', 'updatebee' ),
+				self::format_time( $run )
+			),
 		);
 	}
 

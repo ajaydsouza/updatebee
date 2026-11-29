@@ -164,11 +164,11 @@ class UpcomingTest extends TestCase {
 		$this->assertSame( 1, $short_list['delay_updates'] );
 		$this->assertSame( 4, $long_list['delay_updates'] );
 		$this->assertSame(
-			gmdate( 'Y-m-d H:i', $stamp + DAY_IN_SECONDS ),
+			'Delayed until ' . gmdate( 'Y-m-d H:i', $stamp + DAY_IN_SECONDS ),
 			$short['Schedule']
 		);
 		$this->assertSame(
-			gmdate( 'Y-m-d H:i', $stamp + ( 4 * DAY_IN_SECONDS ) ),
+			'Delayed until ' . gmdate( 'Y-m-d H:i', $stamp + ( 4 * DAY_IN_SECONDS ) ),
 			$long['Schedule']
 		);
 		$this->assertNotSame( $short['Schedule'], $long['Schedule'] );
@@ -214,9 +214,9 @@ class UpcomingTest extends TestCase {
 		$this->assertSame( 1, $list['eligible'] );
 		$this->assertSame( 1, $list['waiting'] );
 		$this->assertNull( $list['last_run'] );
-		$this->assertSame( gmdate( 'Y-m-d H:i', $next ), $akismet['Schedule'] );
+		$this->assertSame( 'Scheduled for ' . gmdate( 'Y-m-d H:i', $next ), $akismet['Schedule'] );
 		$this->assertSame(
-			gmdate( 'Y-m-d H:i', $stamp + ( 2 * DAY_IN_SECONDS ) ),
+			'Delayed until ' . gmdate( 'Y-m-d H:i', $stamp + ( 2 * DAY_IN_SECONDS ) ),
 			$hello['Schedule']
 		);
 		$this->assertArrayNotHasKey( 'Readiness', $hello );
@@ -292,7 +292,7 @@ class UpcomingTest extends TestCase {
 		$row = $this->row_by_id( Upcoming::get_list(), 'hello.php' );
 
 		$this->assertSame(
-			gmdate( 'Y-m-d H:i', $stamp + DAY_IN_SECONDS ),
+			'Delayed until ' . gmdate( 'Y-m-d H:i', $stamp + DAY_IN_SECONDS ),
 			$row['Schedule']
 		);
 	}
@@ -318,7 +318,7 @@ class UpcomingTest extends TestCase {
 		$row = $this->row_by_id( Upcoming::get_list(), 'hello.php' );
 
 		$this->assertSame(
-			gmdate( 'Y-m-d H:i', $stamp + DAY_IN_SECONDS ),
+			'Delayed until ' . gmdate( 'Y-m-d H:i', $stamp + DAY_IN_SECONDS ),
 			$row['Schedule']
 		);
 	}

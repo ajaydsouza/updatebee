@@ -94,8 +94,8 @@ const tableColumnStyles = {
 		maxWidth: '220px',
 	},
 	Schedule: {
-		width: '220px',
-		maxWidth: '280px',
+		width: '280px',
+		maxWidth: '360px',
 	},
 };
 
