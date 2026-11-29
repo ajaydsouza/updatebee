@@ -462,7 +462,7 @@ class AbilitiesTest extends TestCase {
 
 		$this->assertSame( '1 plugin updated.', $result['message'] );
 		$this->assertSame( '11111111-1111-4111-8111-111111111111', $result['run_id'] );
-		$this->assertSame( 'no_changes', $result['items'][0]['outcome'] );
+		$this->assertSame( array(), $result['items'] );
 	}
 
 	/**
@@ -517,7 +517,28 @@ class AbilitiesTest extends TestCase {
 		$this->stub_option_helpers();
 		MonkeyFunctions\when( 'get_site_option' )->justReturn( array() );
 		MonkeyFunctions\when( 'get_site_transient' )->justReturn( (object) array( 'response' => array() ) );
-		MonkeyFunctions\when( 'get_option' )->justReturn( false );
+		$stored_options = array();
+		MonkeyFunctions\when( 'get_option' )->alias(
+			static function ( $key, $fallback = false ) use ( &$stored_options ) {
+				return $stored_options[ $key ] ?? $fallback;
+			}
+		);
+		MonkeyFunctions\when( 'add_option' )->alias(
+			static function ( $key, $value = '' ) use ( &$stored_options ) {
+				if ( array_key_exists( $key, $stored_options ) ) {
+					return false;
+				}
+
+				$stored_options[ $key ] = $value;
+				return true;
+			}
+		);
+		MonkeyFunctions\when( 'update_option' )->alias(
+			static function ( $key, $value ) use ( &$stored_options ) {
+				$stored_options[ $key ] = $value;
+				return true;
+			}
+		);
 		MonkeyFunctions\when( 'delete_option' )->justReturn( true );
 		MonkeyFunctions\when( 'wp_cache_delete' )->justReturn( true );
 		MonkeyFunctions\when( 'add_filter' )->justReturn( true );
@@ -902,10 +923,28 @@ class AbilitiesTest extends TestCase {
 		$this->assertSame( 'rolled_back', $receipt['items'][1]['outcome'] );
 		$this->assertSame( '1.9', $receipt['items'][1]['installed_version'] );
 		$this->assertSame( 7, $receipt['items'][0]['log_id'] );
+
+		$restored = Receipt::from_log_rows(
+			self::REQUEST_ID,
+			array(
+				array(
+					'id'                => 10,
+					'slug'              => 'hello',
+					'from_version'      => '1.0',
+					'to_version'        => '2.0',
+					'installed_version' => '1.0',
+					'update_type'       => 'plugin',
+					'update_status'     => 'success',
+					'raw'               => 'Restored.',
+				),
+			)
+		);
+		$this->assertSame( 'installed', $restored['items'][0]['outcome'] );
+		$this->assertSame( '1.0', $restored['items'][0]['installed_version'] );
 	}
 
 	/**
-	 * An unknown id is not a run. A running claim with no rows is still running.
+	 * An unknown id is not a run. A running claim stays running even after a log row is written.
 	 */
 	public function test_get_update_run_reports_missing_and_running_claims(): void {
 		$this->stub_manual_install();
@@ -954,9 +993,30 @@ class AbilitiesTest extends TestCase {
 			)
 		);
 
-		$this->assertSame( 'completed', $from_logs['status'] );
-		$this->assertSame( 'installed', $from_logs['items'][0]['outcome'] );
-		$this->assertSame( 41, $from_logs['items'][0]['log_id'] );
+		$this->assertSame( 'running', $from_logs['status'] );
+		$this->assertSame( array(), $from_logs['items'] );
+
+		$this->manual_run_options[ 'updatebee_manual_run_' . self::REQUEST_ID ]['status'] = 'completed';
+		$this->manual_run_options[ 'updatebee_manual_run_' . self::REQUEST_ID ]['result'] = array(
+			'run_id' => self::REQUEST_ID,
+			'status' => 'completed',
+			'items'  => array(
+				array(
+					'outcome' => 'installed',
+					'log_id'  => 41,
+				),
+			),
+		);
+
+		$completed = Read::get_update_run(
+			array(
+				'run_id' => self::REQUEST_ID,
+			)
+		);
+
+		$this->assertSame( 'completed', $completed['status'] );
+		$this->assertSame( 'installed', $completed['items'][0]['outcome'] );
+		$this->assertSame( 41, $completed['items'][0]['log_id'] );
 	}
 
 	/**

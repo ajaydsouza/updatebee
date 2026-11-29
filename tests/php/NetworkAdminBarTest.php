@@ -302,6 +302,7 @@ class NetworkAdminBarTest extends TestCase {
 			}
 		);
 		MonkeyFunctions\when( 'sanitize_title' )->returnArg( 1 );
+		MonkeyFunctions\when( 'esc_url_raw' )->returnArg( 1 );
 		MonkeyFunctions\when( 'add_query_arg' )->alias(
 			static function ( $args, $url ) {
 				return $url . '&' . http_build_query( $args );

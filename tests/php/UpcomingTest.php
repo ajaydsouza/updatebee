@@ -756,10 +756,11 @@ class UpcomingTest extends TestCase {
 	}
 
 	/**
-	 * A matching upgrade notice still receives an install time.
+	 * A matching upgrade notice skips the patch limit and the delay.
 	 */
 	public function test_upgrade_notice_keyword_keeps_a_non_patch_on_the_schedule(): void {
 		$stamp = time();
+		$next  = $stamp + HOUR_IN_SECONDS;
 		$this->stub_site_clock();
 		MonkeyFunctions\when( 'wp_strip_all_tags' )->returnArg( 1 );
 		$this->stub_list_helpers(
@@ -773,11 +774,23 @@ class UpcomingTest extends TestCase {
 			$this->hello_stamp( $stamp, '2.0.0' ),
 			$this->hello_plugin( '1.0.0' )
 		);
+		MonkeyFunctions\when( 'wp_get_scheduled_event' )->alias(
+			static function ( $hook ) use ( $next ) {
+				if ( 'wp_version_check' !== $hook ) {
+					return false;
+				}
+
+				return (object) array(
+					'timestamp' => $next,
+					'interval'  => DAY_IN_SECONDS,
+				);
+			}
+		);
 
 		$row = $this->row_by_id( Upcoming::get_list(), 'hello.php' );
 
 		$this->assertSame(
-			'Delayed until ' . gmdate( 'Y-m-d H:i', $stamp + DAY_IN_SECONDS ),
+			'Scheduled for ' . gmdate( 'Y-m-d H:i', $next ),
 			$row['Schedule']
 		);
 	}

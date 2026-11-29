@@ -22,6 +22,7 @@ use UpdateBee\Tables\Table_Themes;
 use UpdateBee\Updates\Fatal_Detection;
 use UpdateBee\Updates\Hide_Blocked_Updates;
 use UpdateBee\Updates\Init as Updates_Init;
+use UpdateBee\Updates\Run_Record;
 use UpdateBee\Updates\Update_Plan;
 use UpdateBee\Updates\Version_Controlled;
 
@@ -339,8 +340,9 @@ class Read {
 	/**
 	 * Receipt for one update run.
 	 *
-	 * Log rows for the batch are returned first. A saved manual receipt or a
-	 * claim that is still running is used when the batch has no rows.
+	 * The run record decides the status. Log rows alone do not mean the run
+	 * finished: a claim that is still running stays running even when some rows
+	 * exist. The stored receipt is returned only after completion is recorded.
 	 * This does not install updates.
 	 *
 	 * @param mixed $input Input containing run_id.
@@ -361,22 +363,35 @@ class Read {
 			return new \WP_Error( 'updatebee_invalid_run', __( 'run_id must be a version 4 UUID.', 'updatebee' ) );
 		}
 
-		$rows = Table_Logs::get_logs_by_batch_id( $run_id );
-		if ( array() !== $rows ) {
-			return Receipt::from_log_rows( $run_id, $rows );
+		$manual = Manual_Run::stored_record( $run_id );
+		if ( is_array( $manual ) && 'running' === ( $manual['status'] ?? '' ) ) {
+			return Receipt::running( $run_id );
 		}
 
-		$record = Manual_Run::stored_record( $run_id );
-		if ( is_array( $record ) ) {
-			$result = $record['result'] ?? null;
+		if ( is_array( $manual ) && 'completed' === ( $manual['status'] ?? '' ) ) {
+			$result = $manual['result'] ?? null;
 			if ( is_array( $result ) && isset( $result['run_id'] ) ) {
 				unset( $result['replayed'] );
 				return $result;
 			}
+		}
 
-			if ( isset( $record['status'] ) && 'running' === $record['status'] ) {
+		$automatic = Run_Record::stored( $run_id );
+		if ( is_array( $automatic ) ) {
+			if ( 'running' === ( $automatic['status'] ?? '' ) ) {
 				return Receipt::running( $run_id );
 			}
+
+			if ( 'completed' === ( $automatic['status'] ?? '' ) && is_array( $automatic['receipt'] ?? null ) ) {
+				$receipt = $automatic['receipt'];
+				unset( $receipt['replayed'] );
+				return $receipt;
+			}
+		}
+
+		$rows = Table_Logs::get_logs_by_batch_id( $run_id );
+		if ( array() !== $rows ) {
+			return Receipt::running( $run_id );
 		}
 
 		return new \WP_Error( 'updatebee_run_not_found', __( 'No update run was found for that id.', 'updatebee' ) );

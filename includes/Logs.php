@@ -161,7 +161,7 @@ class Logs {
 					$raw        = $resolved['raw'];
 					$stacktrace = $resolved['stacktrace'];
 					delete_site_option( self::CORE_VERSION_OPTION );
-					$this->insert_log( $name, $slug, $user_id, (string) $prev_version, $current_version, 'automatic', $update_type, $status, $raw, $stacktrace );
+					$this->insert_log( $name, $slug, $user_id, (string) $prev_version, $current_version, 'automatic', $update_type, $status, $raw, $stacktrace, $current_version );
 					break;
 				case 'plugin':
 					foreach ( $results as $plugin ) {
@@ -200,7 +200,8 @@ class Logs {
 						$marked     = $this->mark_security_release( $status, $plugin->item, $raw );
 						$status     = $marked['status'];
 						$raw        = $marked['raw'];
-						$this->insert_log( $name, $slug, $user_id, $prev_version, $new_version, 'automatic', $update_type, $status, $raw, $stacktrace );
+						$measured   = sanitize_text_field( (string) $plugin_info_current_version );
+						$this->insert_log( $name, $slug, $user_id, $prev_version, $new_version, 'automatic', $update_type, $status, $raw, $stacktrace, $measured );
 					}
 					break;
 				case 'theme':
@@ -233,7 +234,8 @@ class Logs {
 						$marked     = $this->mark_security_release( $status, $theme->item, $raw );
 						$status     = $marked['status'];
 						$raw        = $marked['raw'];
-						$this->insert_log( $name, $slug, $user_id, $prev_version, $current_version, 'automatic', $update_type, $status, $raw, $stacktrace );
+						$measured   = Functions::get_theme_current_version( $slug );
+						$this->insert_log( $name, $slug, $user_id, $prev_version, $current_version, 'automatic', $update_type, $status, $raw, $stacktrace, $measured );
 					}
 					break;
 				case 'translation':
@@ -434,9 +436,10 @@ class Logs {
 	 * @param string $update_type     The type of the update. plugin|theme|translation|core.
 	 * @param string $status          Status of the upgrade. success|security|failure|blocked|skipped|delayed|install|deactivate|delete|rollback|update.
 	 * @param string $notes           Raw upgrade notes.
-	 * @param string $stacktrace      Serialized stack trace for manual debugging.
+	 * @param string $stacktrace         Serialized stack trace for manual debugging.
+	 * @param string $installed_version  Version measured on disk after the attempt.
 	 */
-	public function insert_log( $name, $slug, $user_id, $prev_version, $current_version, $update_offer, $update_type, $status = 'success', $notes = '', $stacktrace = '' ): void {
+	public function insert_log( $name, $slug, $user_id, $prev_version, $current_version, $update_offer, $update_type, $status = 'success', $notes = '', $stacktrace = '', $installed_version = null ): void {
 		global $wpdb;
 
 		$table_name = Table_Logs::get_table_name();
@@ -500,6 +503,11 @@ class Logs {
 		if ( '' !== (string) $stacktrace ) {
 			$row['stacktrace'] = $stacktrace;
 			$formats[]         = '%s';
+		}
+
+		if ( is_string( $installed_version ) ) {
+			$row['installed_version'] = $installed_version;
+			$formats[]                = '%s';
 		}
 
 		$batch_id = self::current_batch_id();

@@ -138,20 +138,23 @@ class Update_Plan {
 			return self::result( 'skip', 'untested', 'untested', __( 'Untested with this WordPress version', 'updatebee' ) );
 		}
 
-		$eligible = Delay_Updates::get_instance()->eligible_timestamp( $type, $id );
-		if ( null !== $eligible && ( null === $next_run || $eligible > $next_run ) ) {
-			return self::result(
-				'wait',
-				'delayed',
-				'waiting',
-				sprintf(
-					/* translators: %s: date and time the update can install. */
-					__( 'Delayed until %s', 'updatebee' ),
-					self::format_time( $eligible )
-				),
-				self::install_timestamp_at_or_after( $eligible, $next_run, $type ),
-				$eligible
-			);
+		$cuts_line = self::notice_cuts_the_line( self::notice_item( $type, $id, $offer ) );
+		if ( ! $cuts_line || ! self::auto_updates_enabled( $id, $type ) ) {
+			$eligible = Delay_Updates::get_instance()->eligible_timestamp( $type, $id );
+			if ( null !== $eligible && ( null === $next_run || $eligible > $next_run ) ) {
+				return self::result(
+					'wait',
+					'delayed',
+					'waiting',
+					sprintf(
+						/* translators: %s: date and time the update can install. */
+						__( 'Delayed until %s', 'updatebee' ),
+						self::format_time( $eligible )
+					),
+					self::install_timestamp_at_or_after( $eligible, $next_run, $type ),
+					$eligible
+				);
+			}
 		}
 
 		if ( null === $next_run ) {
@@ -198,7 +201,32 @@ class Update_Plan {
 	 * @return bool True when the site policy would auto-update it.
 	 */
 	public static function auto_updates_enabled( string $id, string $type ): bool {
+		if ( self::wordpress_automatic_updates_disabled() ) {
+			return false;
+		}
+
 		return Functions::auto_updates_enabled( $id, $type );
+	}
+
+	/**
+	 * Whether WordPress itself will refuse this automatic run.
+	 *
+	 * The UpdateBee override can allow updates while AUTOMATIC_UPDATER_DISABLED
+	 * is set. The constant alone is not the decision.
+	 *
+	 * @return bool True when the effective updater policy is disabled.
+	 */
+	private static function wordpress_automatic_updates_disabled(): bool {
+		$class = ABSPATH . 'wp-admin/includes/class-wp-automatic-updater.php';
+		if ( is_readable( $class ) ) {
+			return Automatic_Updater_Override::is_disabled( true );
+		}
+
+		if ( defined( 'DISALLOW_FILE_MODS' ) && DISALLOW_FILE_MODS ) {
+			return true;
+		}
+
+		return Automatic_Updater_Override::is_constant_active() && ! Automatic_Updater_Override::is_enabled();
 	}
 
 	/**
@@ -328,6 +356,24 @@ class Update_Plan {
 	 * @return int|null Timestamp, or null when the event is not scheduled.
 	 */
 	public static function next_run_timestamp(): ?int {
+		$recorded = self::recorded_run_timestamp();
+		if ( null === $recorded ) {
+			return null;
+		}
+
+		$now = time();
+
+		return $recorded < $now ? $now : $recorded;
+	}
+
+	/**
+	 * Recorded wp_version_check timestamp.
+	 *
+	 * Recurrence stays on this grid. An overdue event is executed no earlier than now.
+	 *
+	 * @return int|null Timestamp, or null when the event is not scheduled.
+	 */
+	private static function recorded_run_timestamp(): ?int {
 		$crons = Init::get_update_crons();
 		$event = $crons['version_check'] ?? false;
 		if ( ! is_object( $event ) || ! isset( $event->timestamp ) ) {
@@ -429,9 +475,13 @@ class Update_Plan {
 		}
 
 		$transient = 'theme' === $type ? 'update_themes' : 'update_plugins';
-		$updates   = Hide_Blocked_Updates::unfiltered(
+		$updates   = Delay_Updates::without_stamps(
 			static function () use ( $transient ) {
-				return get_site_transient( $transient );
+				return Hide_Blocked_Updates::unfiltered(
+					static function () use ( $transient ) {
+						return get_site_transient( $transient );
+					}
+				);
 			}
 		);
 		if ( ! is_object( $updates ) || empty( $updates->response ) || ! is_array( $updates->response ) || ! isset( $updates->response[ $id ] ) ) {
@@ -485,21 +535,24 @@ class Update_Plan {
 	 * @return int|null Install timestamp, or null when it cannot be projected.
 	 */
 	private static function install_timestamp_at_or_after( int $after, ?int $next_run, string $type ): ?int {
-		if ( null === $next_run ) {
+		$recorded = self::recorded_run_timestamp();
+		$anchor   = $recorded ?? $next_run;
+		if ( null === $anchor ) {
 			return null;
 		}
 
-		if ( $after <= $next_run ) {
-			return self::next_allowed_weekday( $next_run, self::scheduled_install_interval(), $type );
+		$interval  = self::scheduled_install_interval();
+		$execution = $anchor < time() ? time() : $anchor;
+		if ( $after <= $execution ) {
+			return self::next_allowed_weekday( $anchor, $interval, $type );
 		}
 
-		$interval = self::scheduled_install_interval();
 		if ( $interval <= 0 ) {
 			return null;
 		}
 
-		$steps     = (int) ceil( ( $after - $next_run ) / $interval );
-		$timestamp = $next_run + ( max( 1, $steps ) * $interval );
+		$steps     = (int) ceil( ( $after - $anchor ) / $interval );
+		$timestamp = $anchor + ( max( 1, $steps ) * $interval );
 
 		return self::next_allowed_weekday( $timestamp, $interval, $type );
 	}
@@ -530,7 +583,7 @@ class Update_Plan {
 	private static function next_allowed_weekday( int $timestamp, int $interval, string $type ): ?int {
 		$allowed = self::allowed_install_days( $type );
 		if ( null === $allowed ) {
-			return $timestamp;
+			return $timestamp < time() ? time() : $timestamp;
 		}
 
 		if ( array() === $allowed ) {
@@ -538,12 +591,22 @@ class Update_Plan {
 		}
 
 		for ( $step = 0; $step <= self::INSTALL_WEEKDAY_STEP_CAP; $step++ ) {
-			if ( in_array( self::weekday_number( $timestamp ), $allowed, true ) ) {
-				return $timestamp;
+			$execution = $timestamp < time() ? time() : $timestamp;
+			if ( in_array( self::weekday_number( $execution ), $allowed, true ) ) {
+				return $execution;
 			}
 
 			if ( $interval <= 0 ) {
 				return null;
+			}
+
+			if ( $timestamp < time() ) {
+				$jump       = (int) ceil( ( time() - $timestamp ) / $interval );
+				$timestamp += max( 1, $jump ) * $interval;
+				if ( $timestamp <= time() ) {
+					$timestamp += $interval;
+				}
+				continue;
 			}
 
 			$timestamp += $interval;

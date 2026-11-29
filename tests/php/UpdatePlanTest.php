@@ -18,6 +18,14 @@ use UpdateBee\Updates\Update_Plan;
 class UpdatePlanTest extends TestCase {
 
 	/**
+	 * Drop a database handle left by another test.
+	 */
+	protected function setUp(): void {
+		parent::setUp();
+		unset( $GLOBALS['wpdb'] );
+	}
+
+	/**
 	 * Clear the options cache after each test.
 	 */
 	protected function tearDown(): void {
@@ -147,29 +155,30 @@ class UpdatePlanTest extends TestCase {
 				return $default_value;
 			}
 		);
+		$plugin_updates = (object) array(
+			'response' => array(
+				'hello.php'           => (object) array(
+					'new_version' => '1.1',
+					'package'     => '',
+				),
+				'akismet/akismet.php' => (object) array(
+					'new_version' => '5.1',
+					'package'     => 'https://downloads.example.com/akismet.zip',
+				),
+				'old.php'             => (object) array(
+					'new_version' => '2.0',
+					'package'     => 'https://downloads.example.com/old.zip',
+					'tested'      => '6.0',
+				),
+			),
+		);
 		MonkeyFunctions\when( 'get_site_transient' )->alias(
-			static function ( $key ) {
+			static function ( $key ) use ( $plugin_updates ) {
 				if ( 'update_plugins' !== $key ) {
 					return false;
 				}
 
-				return (object) array(
-					'response' => array(
-						'hello.php'           => (object) array(
-							'new_version' => '1.1',
-							'package'     => '',
-						),
-						'akismet/akismet.php' => (object) array(
-							'new_version' => '5.1',
-							'package'     => 'https://downloads.example.com/akismet.zip',
-						),
-						'old.php'             => (object) array(
-							'new_version' => '2.0',
-							'package'     => 'https://downloads.example.com/old.zip',
-							'tested'      => '6.0',
-						),
-					),
-				);
+				return Delay_Updates::get_instance()->maybe_set_delay_for_plugin_updates( $plugin_updates );
 			}
 		);
 		MonkeyFunctions\when( 'update_site_option' )->alias(
@@ -202,5 +211,8 @@ class UpdatePlanTest extends TestCase {
 		$this->assertSame( '2.0', $plan['old.php']['to_version'] );
 		$this->assertNull( $plan['old.php']['next_eligible_run'] );
 		$this->assertSame( array(), $wrote );
+
+		Delay_Updates::get_instance()->maybe_set_delay_for_plugin_updates( $plugin_updates );
+		$this->assertContains( Delay_Updates::PLUGIN_OPTION, $wrote );
 	}
 }

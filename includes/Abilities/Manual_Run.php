@@ -18,6 +18,7 @@ use UpdateBee\Tables\Table_Logs;
 use UpdateBee\Updates\Fatal_Detection;
 use UpdateBee\Updates\Hide_Blocked_Updates;
 use UpdateBee\Updates\Init as Updates_Init;
+use UpdateBee\Updates\Run_Record;
 use UpdateBee\Updates\Upcoming;
 use UpdateBee\Updates\Version_Controlled;
 
@@ -100,10 +101,29 @@ class Manual_Run {
 			}
 		}
 
-		if ( Updates_Init::update_in_progress() ) {
+		if ( ! self::acquire_updater_lock() ) {
 			return self::busy();
 		}
 
+		try {
+			return self::install_locked( $type, $id, $version, $request_id, $name, $existing );
+		} finally {
+			self::release_updater_lock();
+		}
+	}
+
+	/**
+	 * Install after this request holds the shared updater lock.
+	 *
+	 * @param string                    $type       plugin or theme.
+	 * @param string                    $id         Plugin basename or theme stylesheet.
+	 * @param string                    $version    Requested version.
+	 * @param string                    $request_id Request id.
+	 * @param string                    $name       Option name.
+	 * @param array<string, mixed>|null $existing   Record read before the lock, or null.
+	 * @return array<string, mixed>|\WP_Error Install result, or an error.
+	 */
+	private static function install_locked( string $type, string $id, string $version, string $request_id, string $name, ?array $existing ) {
 		$decision = self::guarded_decision( $type, $id, $version );
 		if ( is_wp_error( $decision ) ) {
 			return $decision;
@@ -111,6 +131,7 @@ class Manual_Run {
 
 		$from_version = $decision['from_version'];
 		$checks       = isset( $decision['checks'] ) && is_array( $decision['checks'] ) ? $decision['checks'] : array();
+		$offer        = isset( $decision['offer'] ) && is_array( $decision['offer'] ) ? $decision['offer'] : null;
 		if ( $decision['already'] ) {
 			$result             = Receipt::for_item(
 				$request_id,
@@ -125,7 +146,7 @@ class Manual_Run {
 				null
 			);
 			$result['replayed'] = false;
-			$saved              = self::finish( $name, null !== $existing, $type, $id, $version, $result );
+			$saved              = self::finish( $name, $existing, null !== $existing, $type, $id, $version, $result );
 			if ( is_wp_error( $saved ) || is_array( $saved ) ) {
 				return $saved;
 			}
@@ -133,26 +154,26 @@ class Manual_Run {
 			return $result;
 		}
 
-		$claimed = self::claim( $name, null !== $existing, $type, $id, $version );
-		if ( true !== $claimed ) {
+		$claimed = self::claim( $name, null !== $existing, $existing, $type, $id, $version );
+		if ( ! is_array( $claimed ) ) {
 			return $claimed;
 		}
 
-		$upgraded = self::upgrade( $type, $id, $version, $request_id );
+		$upgraded = self::upgrade( $type, $id, $version, $request_id, $offer );
 		if ( is_wp_error( $upgraded ) ) {
-			self::mark_failed( $name, $type, $id, $version );
+			self::mark_failed( $name, $claimed, $type, $id, $version );
 			return $upgraded;
 		}
 
 		$installed = self::installed_version( $type, $id );
 		if ( $installed !== $version ) {
-			self::mark_failed( $name, $type, $id, $version );
+			self::mark_failed( $name, $claimed, $type, $id, $version );
 			return self::failure( $type );
 		}
 
 		$result             = self::installed_receipt( $request_id, $type, $id, $from_version, $version, $installed, $checks );
 		$result['replayed'] = false;
-		$saved              = self::finish( $name, true, $type, $id, $version, $result );
+		$saved              = self::finish( $name, $claimed, true, $type, $id, $version, $result );
 		if ( is_wp_error( $saved ) || is_array( $saved ) ) {
 			return $saved;
 		}
@@ -206,7 +227,7 @@ class Manual_Run {
 	 * @param string $type    plugin or theme.
 	 * @param string $id      Plugin basename or theme stylesheet.
 	 * @param string $version Requested version.
-	 * @return array{from_version: string, already: bool, checks: array<string, mixed>}|\WP_Error Decision, or an error.
+	 * @return array{from_version: string, already: bool, checks: array<string, mixed>, offer: array<string, mixed>|null}|\WP_Error Decision, or an error.
 	 */
 	private static function guarded_decision( string $type, string $id, string $version ) {
 		$decision = Hide_Blocked_Updates::unfiltered(
@@ -227,6 +248,7 @@ class Manual_Run {
 			'from_version' => $decision['from_version'],
 			'already'      => (bool) $decision['already'],
 			'checks'       => $decision['checks'],
+			'offer'        => isset( $decision['offer'] ) && is_array( $decision['offer'] ) ? $decision['offer'] : null,
 		);
 	}
 
@@ -239,7 +261,7 @@ class Manual_Run {
 	 * @param string $type    plugin or theme.
 	 * @param string $id      Plugin basename or theme stylesheet.
 	 * @param string $version Requested version.
-	 * @return array{from_version: string, already: bool, checks: array<string, mixed>}|\WP_Error Decision, or an error.
+	 * @return array{from_version: string, already: bool, checks: array<string, mixed>, offer: array<string, mixed>|null}|\WP_Error Decision, or an error.
 	 */
 	private static function decision( string $type, string $id, string $version ) {
 		if ( ! self::exists( $type, $id ) ) {
@@ -262,6 +284,7 @@ class Manual_Run {
 				'from_version' => $from,
 				'already'      => true,
 				'checks'       => $checks,
+				'offer'        => $offer,
 			);
 		}
 
@@ -289,6 +312,7 @@ class Manual_Run {
 			'from_version' => $from,
 			'already'      => false,
 			'checks'       => $checks,
+			'offer'        => $offer,
 		);
 	}
 
@@ -343,30 +367,34 @@ class Manual_Run {
 	}
 
 	/**
-	 * Install the verified offer.
+	 * Install the offer captured by the decision.
 	 *
-	 * The offer is read again immediately before the upgrader runs. The stored
-	 * update list is left unchanged, so a newer directory response cannot replace it.
+	 * A second read compares version and package. A different offer is rejected
+	 * before the upgrader touches the filesystem. The upgrader then receives
+	 * the captured offer, not a fresh lookup by item id.
 	 *
-	 * @param string $type       plugin or theme.
-	 * @param string $id         Plugin basename or theme stylesheet.
-	 * @param string $version    Requested version.
-	 * @param string $request_id Request id, used as the log batch id.
+	 * @param string                    $type       plugin or theme.
+	 * @param string                    $id         Plugin basename or theme stylesheet.
+	 * @param string                    $version    Requested version.
+	 * @param string                    $request_id Request id, used as the log batch id.
+	 * @param array<string, mixed>|null $offer      Offer captured during the decision.
 	 * @return true|\WP_Error True when the upgrader reports success.
 	 */
-	private static function upgrade( string $type, string $id, string $version, string $request_id ) {
+	private static function upgrade( string $type, string $id, string $version, string $request_id, ?array $offer ) {
+		unset( $version );
+
+		if ( ! is_array( $offer ) ) {
+			return self::offer_mismatch();
+		}
+
 		$result = Hide_Blocked_Updates::unfiltered(
-			static function () use ( $type, $id, $version, $request_id ) {
-				$decision = self::decision( $type, $id, $version );
-				if ( is_wp_error( $decision ) ) {
-					return $decision;
+			static function () use ( $type, $id, $request_id, $offer ) {
+				$live = self::offer( $type, $id );
+				if ( ! self::offers_match( $offer, $live ) ) {
+					return self::offer_mismatch();
 				}
 
-				if ( is_array( $decision ) && ! empty( $decision['already'] ) ) {
-					return true;
-				}
-
-				return self::run_upgrader( $type, $id, $request_id );
+				return self::run_upgrader( $type, $id, $request_id, $offer );
 			}
 		);
 
@@ -384,12 +412,13 @@ class Manual_Run {
 	/**
 	 * Run the WordPress upgrader for one plugin or theme.
 	 *
-	 * @param string $type       plugin or theme.
-	 * @param string $id         Plugin basename or theme stylesheet.
-	 * @param string $request_id Request id, used as the log batch id.
+	 * @param string               $type       plugin or theme.
+	 * @param string               $id         Plugin basename or theme stylesheet.
+	 * @param string               $request_id Request id, used as the log batch id.
+	 * @param array<string, mixed> $offer      Offer captured during the decision.
 	 * @return true|\WP_Error True when that item installed.
 	 */
-	private static function run_upgrader( string $type, string $id, string $request_id ) {
+	private static function run_upgrader( string $type, string $id, string $request_id, array $offer ) {
 		if ( ! class_exists( '\Plugin_Upgrader' ) || ! class_exists( '\Theme_Upgrader' ) || ! class_exists( '\WP_Ajax_Upgrader_Skin' ) ) {
 			require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
 		}
@@ -407,10 +436,29 @@ class Manual_Run {
 			$upgrader = new \Plugin_Upgrader( $skin );
 		}
 
+		$item = $offer['item'] ?? null;
+		$hook = 'theme' === $type ? 'site_transient_update_themes' : 'site_transient_update_plugins';
+		$pin  = static function ( $updates ) use ( $id, $item ) {
+			if ( ! is_object( $item ) && ! is_array( $item ) ) {
+				return $updates;
+			}
+			if ( ! is_object( $updates ) ) {
+				$updates = new \stdClass();
+			}
+			if ( ! isset( $updates->response ) || ! is_array( $updates->response ) ) {
+				$updates->response = array();
+			}
+			$updates->response[ $id ] = $item;
+
+			return $updates;
+		};
+
 		Logs::begin_batch( 'manual', $request_id );
+		add_filter( $hook, $pin, PHP_INT_MAX );
 		try {
 			$upgraded = $upgrader->bulk_upgrade( array( $id ) );
 		} finally {
+			remove_filter( $hook, $pin, PHP_INT_MAX );
 			Logs::end_batch( 'manual' );
 		}
 
@@ -441,17 +489,23 @@ class Manual_Run {
 	/**
 	 * Claim this request id before the upgrader starts.
 	 *
-	 * @param string $name     Option name.
-	 * @param bool   $replace  Whether an older record for this id already exists.
-	 * @param string $type     plugin or theme.
-	 * @param string $id       Plugin basename or theme stylesheet.
-	 * @param string $version  Requested version.
-	 * @return true|array<string, mixed>|\WP_Error True when this call owns the claim.
+	 * @param string                    $name     Option name.
+	 * @param bool                      $replace  Whether an older record for this id already exists.
+	 * @param array<string, mixed>|null $expected Record this request read, when replacing one.
+	 * @param string                    $type     plugin or theme.
+	 * @param string                    $id       Plugin basename or theme stylesheet.
+	 * @param string                    $version  Requested version.
+	 * @return array<string, mixed>|\WP_Error The running record when this call owns the claim.
 	 */
-	private static function claim( string $name, bool $replace, string $type, string $id, string $version ) {
+	private static function claim( string $name, bool $replace, ?array $expected, string $type, string $id, string $version ) {
 		$record = self::record( $type, $id, $version, self::RECORD_RUNNING, null );
-		if ( self::persist( $name, $replace, $record ) ) {
-			return true;
+		$saved  = self::persist( $name, $replace, $record, $expected );
+		if ( true === $saved ) {
+			return $record;
+		}
+
+		if ( is_wp_error( $saved ) ) {
+			return $saved;
 		}
 
 		return self::respond_to_existing( $name, $type, $id, $version );
@@ -460,18 +514,24 @@ class Manual_Run {
 	/**
 	 * Store a completed result.
 	 *
-	 * @param string               $name     Option name.
-	 * @param bool                 $replace  Whether the option already exists.
-	 * @param string               $type     plugin or theme.
-	 * @param string               $id       Plugin basename or theme stylesheet.
-	 * @param string               $version  Requested version.
-	 * @param array<string, mixed> $result   Result to replay later.
+	 * @param string                    $name     Option name.
+	 * @param array<string, mixed>|null $expected Record this request owns, or the record it read.
+	 * @param bool                      $replace  Whether the option already exists.
+	 * @param string                    $type     plugin or theme.
+	 * @param string                    $id       Plugin basename or theme stylesheet.
+	 * @param string                    $version  Requested version.
+	 * @param array<string, mixed>      $result   Result to replay later.
 	 * @return true|array<string, mixed>|\WP_Error True when this call stored the result.
 	 */
-	private static function finish( string $name, bool $replace, string $type, string $id, string $version, array $result ) {
+	private static function finish( string $name, ?array $expected, bool $replace, string $type, string $id, string $version, array $result ) {
 		$record = self::record( $type, $id, $version, self::RECORD_COMPLETED, $result );
-		if ( self::persist( $name, $replace, $record ) ) {
+		$saved  = self::persist( $name, $replace, $record, $expected );
+		if ( true === $saved ) {
 			return true;
+		}
+
+		if ( is_wp_error( $saved ) ) {
+			return $saved;
 		}
 
 		return self::respond_to_existing( $name, $type, $id, $version );
@@ -480,32 +540,53 @@ class Manual_Run {
 	/**
 	 * Remember that this request id did not install.
 	 *
-	 * @param string $name    Option name.
-	 * @param string $type    plugin or theme.
-	 * @param string $id      Plugin basename or theme stylesheet.
-	 * @param string $version Requested version.
+	 * @param string               $name     Option name.
+	 * @param array<string, mixed> $expected Running record this request owns.
+	 * @param string               $type     plugin or theme.
+	 * @param string               $id       Plugin basename or theme stylesheet.
+	 * @param string               $version  Requested version.
 	 */
-	private static function mark_failed( string $name, string $type, string $id, string $version ): void {
-		self::persist( $name, true, self::record( $type, $id, $version, self::RECORD_FAILED, null ) );
+	private static function mark_failed( string $name, array $expected, string $type, string $id, string $version ): void {
+		self::persist( $name, true, self::record( $type, $id, $version, self::RECORD_FAILED, null ), $expected );
 	}
 
 	/**
 	 * Write a request record.
 	 *
-	 * The first write claims a new id. A second call loses and must answer from the stored record.
+	 * The first write uses add_option() and is left unchanged. A replacement is
+	 * stored only while the option still matches the record this request read.
+	 * update_option() returning false is success when the stored value already
+	 * matches, and a persistence error when it does not and no other record won.
 	 *
-	 * @param string               $name    Option name.
-	 * @param bool                 $replace Whether to overwrite a record this request already owns.
-	 * @param array<string, mixed> $record  Record payload.
-	 * @return bool True when the record is stored.
+	 * @param string                    $name     Option name.
+	 * @param bool                      $replace  Whether to overwrite a record this request already read.
+	 * @param array<string, mixed>      $record   Record payload.
+	 * @param array<string, mixed>|null $expected Record the replacement is conditional on.
+	 * @return bool|\WP_Error True when stored, false when another record won, or an error when the write failed.
 	 */
-	private static function persist( string $name, bool $replace, array $record ): bool {
-		if ( $replace ) {
-			update_option( $name, $record );
+	private static function persist( string $name, bool $replace, array $record, ?array $expected = null ) {
+		if ( ! $replace ) {
+			return false !== add_option( $name, $record, '', false );
+		}
+
+		if ( ! is_array( $expected ) ) {
+			return new \WP_Error( 'updatebee_run_not_stored', __( 'The update result could not be saved.', 'updatebee' ) );
+		}
+
+		if ( Run_Record::swap( $name, $expected, $record ) ) {
 			return true;
 		}
 
-		return false !== add_option( $name, $record, '', false );
+		$stored = get_option( $name, false );
+		if ( Run_Record::matches( $stored, $record ) ) {
+			return true;
+		}
+
+		if ( is_array( $stored ) ) {
+			return false;
+		}
+
+		return new \WP_Error( 'updatebee_run_not_stored', __( 'The update result could not be saved.', 'updatebee' ) );
 	}
 
 	/**
@@ -785,7 +866,7 @@ class Manual_Run {
 	 *
 	 * @param string $type plugin or theme.
 	 * @param string $id   Plugin basename or theme stylesheet.
-	 * @return array{version: string, has_package: bool}|null Offer, or null when none is stored.
+	 * @return array{version: string, package: string, has_package: bool, item: object|array<string, mixed>}|null Offer, or null when none is stored.
 	 */
 	private static function offer( string $type, string $id ): ?array {
 		$transient = 'theme' === $type ? 'update_themes' : 'update_plugins';
@@ -812,8 +893,62 @@ class Manual_Run {
 
 		return array(
 			'version'     => $version,
+			'package'     => $package,
 			'has_package' => '' !== $package,
+			'item'        => $item,
 		);
+	}
+
+	/**
+	 * Whether two offers are the same version and package.
+	 *
+	 * @param array<string, mixed>      $captured Offer captured during the decision.
+	 * @param array<string, mixed>|null $live     Offer read immediately before install.
+	 * @return bool True when version and package still match.
+	 */
+	private static function offers_match( array $captured, ?array $live ): bool {
+		if ( ! is_array( $live ) ) {
+			return false;
+		}
+
+		return ( $captured['version'] ?? '' ) === ( $live['version'] ?? '' ) && ( $captured['package'] ?? '' ) === ( $live['package'] ?? '' );
+	}
+
+	/**
+	 * Take the shared automatic updater lock.
+	 *
+	 * WordPress core's create_lock() inserts auto_updater.lock. Manual installs
+	 * use that same row so they cannot overlap an automatic pass. When the
+	 * upgrader class is not loaded, the read-only lock check is the fallback.
+	 *
+	 * @return bool True when this request holds the lock.
+	 */
+	private static function acquire_updater_lock(): bool {
+		if ( ! class_exists( '\WP_Upgrader' ) ) {
+			$file = ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+			if ( is_readable( $file ) ) {
+				require_once $file;
+			}
+		}
+
+		if ( class_exists( '\WP_Upgrader' ) && is_callable( array( '\WP_Upgrader', 'create_lock' ) ) ) {
+			if ( function_exists( 'wp_cache_delete' ) ) {
+				wp_cache_delete( 'auto_updater.lock', 'options' );
+			}
+
+			return (bool) \WP_Upgrader::create_lock( 'auto_updater' );
+		}
+
+		return ! Updates_Init::update_in_progress();
+	}
+
+	/**
+	 * Release the updater lock when this request acquired it.
+	 */
+	private static function release_updater_lock(): void {
+		if ( class_exists( '\WP_Upgrader' ) && is_callable( array( '\WP_Upgrader', 'release_lock' ) ) ) {
+			\WP_Upgrader::release_lock( 'auto_updater' );
+		}
 	}
 
 	/**

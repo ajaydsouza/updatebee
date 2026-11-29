@@ -61,13 +61,15 @@ class Receipt {
 	/**
 	 * Receipt built from the log rows of one batch.
 	 *
-	 * An empty batch is a completed pass with no changes.
+	 * Missing rows are not proof that nothing was installed. The no_changes item
+	 * is added only when the caller says this pass installed nothing.
 	 *
-	 * @param string                           $run_id Batch id.
-	 * @param array<int, array<string, mixed>> $rows   Log rows for that batch.
+	 * @param string                           $run_id               Batch id.
+	 * @param array<int, array<string, mixed>> $rows                 Log rows for that batch.
+	 * @param bool                             $empty_means_no_changes Whether an empty row list means nothing was installed.
 	 * @return array{run_id: string, status: string, items: array<int, array<string, mixed>>} Completed receipt.
 	 */
-	public static function from_log_rows( string $run_id, array $rows ): array {
+	public static function from_log_rows( string $run_id, array $rows, bool $empty_means_no_changes = true ): array {
 		$items = array();
 		foreach ( $rows as $row ) {
 			if ( ! is_array( $row ) ) {
@@ -78,6 +80,14 @@ class Receipt {
 		}
 
 		if ( array() === $items ) {
+			if ( ! $empty_means_no_changes ) {
+				return array(
+					'run_id' => $run_id,
+					'status' => 'completed',
+					'items'  => array(),
+				);
+			}
+
 			$items[] = self::item(
 				'',
 				'',
@@ -121,13 +131,17 @@ class Receipt {
 	 * @return array<string, mixed> Receipt item.
 	 */
 	private static function item_from_row( array $row ): array {
-		$status    = isset( $row['update_status'] ) ? (string) $row['update_status'] : '';
-		$from      = isset( $row['from_version'] ) ? (string) $row['from_version'] : '';
-		$to        = isset( $row['to_version'] ) ? (string) $row['to_version'] : '';
-		$outcome   = self::outcome( $status, $from, $to );
-		$installed = $from;
-		if ( 'installed' === $outcome || 'rolled_back' === $outcome ) {
-			$installed = $to;
+		$status  = isset( $row['update_status'] ) ? (string) $row['update_status'] : '';
+		$from    = isset( $row['from_version'] ) ? (string) $row['from_version'] : '';
+		$to      = isset( $row['to_version'] ) ? (string) $row['to_version'] : '';
+		$outcome = self::outcome( $status, $from, $to );
+		if ( array_key_exists( 'installed_version', $row ) && is_string( $row['installed_version'] ) ) {
+			$installed = $row['installed_version'];
+		} else {
+			$installed = $from;
+			if ( 'installed' === $outcome || 'rolled_back' === $outcome ) {
+				$installed = $to;
+			}
 		}
 
 		$log_id = isset( $row['id'] ) ? (int) $row['id'] : 0;

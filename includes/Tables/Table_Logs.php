@@ -56,7 +56,7 @@ class Table_Logs extends Tables {
 	 *
 	 * @var string
 	 */
-	protected static $table_version = '1.2.0';
+	protected static $table_version = '1.3.0';
 
 	/**
 	 * Table columns and their schema.
@@ -64,7 +64,7 @@ class Table_Logs extends Tables {
 	 * @var array<string, array<string, mixed>>
 	 */
 	protected static $columns = array(
-		'id'            => array(
+		'id'                => array(
 			'name'           => 'id',
 			'schema'         => 'BIGINT(20) NOT NULL AUTO_INCREMENT',
 			'sanitize'       => 'absint',
@@ -73,7 +73,7 @@ class Table_Logs extends Tables {
 			'primary_key'    => true,
 			'mapped_column'  => null,
 		),
-		'name'          => array(
+		'name'              => array(
 			'name'           => 'name',
 			'schema'         => "VARCHAR(255) NOT NULL DEFAULT ''",
 			'sanitize'       => 'sanitize_text_field',
@@ -81,7 +81,7 @@ class Table_Logs extends Tables {
 			'prepare_symbol' => '%s',
 			'mapped_column'  => null,
 		),
-		'slug'          => array(
+		'slug'              => array(
 			'name'           => 'slug',
 			'schema'         => "VARCHAR(255) NOT NULL DEFAULT ''",
 			'sanitize'       => 'sanitize_text_field',
@@ -89,7 +89,7 @@ class Table_Logs extends Tables {
 			'prepare_symbol' => '%s',
 			'mapped_column'  => null,
 		),
-		'user_id'       => array(
+		'user_id'           => array(
 			'name'           => 'user_id',
 			'schema'         => 'BIGINT(20) NOT NULL DEFAULT 0',
 			'sanitize'       => 'absint',
@@ -97,7 +97,7 @@ class Table_Logs extends Tables {
 			'prepare_symbol' => '%d',
 			'mapped_column'  => null,
 		),
-		'from_version'  => array(
+		'from_version'      => array(
 			'name'           => 'from_version',
 			'schema'         => "VARCHAR(255) NOT NULL DEFAULT ''",
 			'sanitize'       => 'sanitize_text_field',
@@ -105,7 +105,7 @@ class Table_Logs extends Tables {
 			'prepare_symbol' => '%s',
 			'mapped_column'  => null,
 		),
-		'to_version'    => array(
+		'to_version'        => array(
 			'name'           => 'to_version',
 			'schema'         => "VARCHAR(255) NOT NULL DEFAULT ''",
 			'sanitize'       => 'sanitize_text_field',
@@ -113,7 +113,15 @@ class Table_Logs extends Tables {
 			'prepare_symbol' => '%s',
 			'mapped_column'  => null,
 		),
-		'update_offer'  => array(
+		'installed_version' => array(
+			'name'           => 'installed_version',
+			'schema'         => 'VARCHAR(255) NULL',
+			'sanitize'       => 'sanitize_text_field',
+			'validate'       => 'is_string',
+			'prepare_symbol' => '%s',
+			'mapped_column'  => null,
+		),
+		'update_offer'      => array(
 			'name'           => 'update_offer',
 			'schema'         => "VARCHAR(255) NOT NULL DEFAULT ''",
 			'sanitize'       => 'sanitize_text_field',
@@ -121,7 +129,7 @@ class Table_Logs extends Tables {
 			'prepare_symbol' => '%s',
 			'mapped_column'  => null,
 		),
-		'update_type'   => array(
+		'update_type'       => array(
 			'name'           => 'update_type',
 			'schema'         => "VARCHAR(255) NOT NULL DEFAULT ''",
 			'sanitize'       => 'sanitize_text_field',
@@ -129,7 +137,7 @@ class Table_Logs extends Tables {
 			'prepare_symbol' => '%s',
 			'mapped_column'  => null,
 		),
-		'update_status' => array(
+		'update_status'     => array(
 			'name'           => 'update_status',
 			'schema'         => "VARCHAR(255) NOT NULL DEFAULT ''",
 			'sanitize'       => 'sanitize_text_field',
@@ -137,7 +145,7 @@ class Table_Logs extends Tables {
 			'prepare_symbol' => '%s',
 			'mapped_column'  => null,
 		),
-		'raw'           => array(
+		'raw'               => array(
 			'name'           => 'raw',
 			'schema'         => 'TEXT NOT NULL',
 			'sanitize'       => 'sanitize_textarea_field',
@@ -145,7 +153,7 @@ class Table_Logs extends Tables {
 			'prepare_symbol' => '%s',
 			'mapped_column'  => null,
 		),
-		'stacktrace'    => array(
+		'stacktrace'        => array(
 			'name'           => 'stacktrace',
 			'schema'         => 'TEXT NULL',
 			'sanitize'       => 'sanitize_textarea_field',
@@ -153,7 +161,7 @@ class Table_Logs extends Tables {
 			'prepare_symbol' => '%s',
 			'mapped_column'  => null,
 		),
-		'date'          => array(
+		'date'              => array(
 			'name'           => 'date',
 			'schema'         => 'DATETIME NOT NULL',
 			'sanitize'       => 'sanitize_text_field',
@@ -161,7 +169,7 @@ class Table_Logs extends Tables {
 			'prepare_symbol' => '%s',
 			'mapped_column'  => null,
 		),
-		'batch_id'      => array(
+		'batch_id'          => array(
 			'name'           => 'batch_id',
 			'schema'         => 'CHAR(36) NULL',
 			'sanitize'       => array( self::class, 'sanitize_batch_id' ),

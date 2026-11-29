@@ -62,7 +62,11 @@ class Actions {
 	 * This can change the site by updating core, plugins, themes, and translations.
 	 * A held WordPress updater lock does not start another run.
 	 * Otherwise the message summarizes the updater results, including when nothing was installed.
-	 * An optional request_id is the run id. The response adds that id and one item per log row.
+	 * An optional request_id is the run id. A request_id that already belongs to a run
+	 * replays that run instead of starting another pass. Omitting it generates a new id.
+	 * The response adds that id and the receipt items. An empty item list means the
+	 * updater reported work that was not written to the log. A no_changes item is
+	 * used only when the pass installed nothing.
 	 *
 	 * @param mixed $input Optional request_id.
 	 * @return array<string, mixed>|\WP_Error Completion message and receipt, or an error.
@@ -80,13 +84,25 @@ class Actions {
 			);
 		}
 
-		$run_id  = isset( $outcome['run_id'] ) && is_string( $outcome['run_id'] ) ? $outcome['run_id'] : '';
-		$receipt = Receipt::from_log_rows( $run_id, Table_Logs::get_logs_by_batch_id( $run_id ) );
+		$run_id = isset( $outcome['run_id'] ) && is_string( $outcome['run_id'] ) ? $outcome['run_id'] : '';
+		if ( isset( $outcome['items'] ) && is_array( $outcome['items'] ) ) {
+			$items = $outcome['items'];
+		} else {
+			$reported = false;
+			foreach ( $outcome['results'] as $updates ) {
+				if ( is_array( $updates ) && array() !== $updates ) {
+					$reported = true;
+					break;
+				}
+			}
+			$receipt = Receipt::from_log_rows( $run_id, Table_Logs::get_logs_by_batch_id( $run_id ), ! $reported );
+			$items   = $receipt['items'];
+		}
 
 		return array(
 			'message' => Force_Update_Report::message( $outcome['results'] ),
 			'run_id'  => $run_id,
-			'items'   => $receipt['items'],
+			'items'   => $items,
 		);
 	}
 

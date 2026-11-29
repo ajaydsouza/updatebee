@@ -23,10 +23,12 @@ class Days_Schedule {
 	 * Register filters.
 	 */
 	public function run(): void {
-		add_filter( 'auto_update_core', array( $this, 'maybe_auto_update_on_scheduled_days' ), PHP_INT_MAX - 10, 2 );
-		add_filter( 'auto_update_plugin', array( $this, 'maybe_auto_update_on_scheduled_days' ), PHP_INT_MAX - 10, 2 );
-		add_filter( 'auto_update_theme', array( $this, 'maybe_auto_update_on_scheduled_days' ), PHP_INT_MAX - 10, 2 );
-		add_filter( 'auto_update_translation', array( $this, 'maybe_auto_update_on_scheduled_days' ), PHP_INT_MAX - 10, 2 );
+		// After the upgrade-notice exception (PHP_INT_MAX - 6) so a keyword match
+		// can skip the delay and the patch limit, and an excluded weekday still vetoes.
+		add_filter( 'auto_update_core', array( $this, 'maybe_auto_update_on_scheduled_days' ), PHP_INT_MAX - 4, 2 );
+		add_filter( 'auto_update_plugin', array( $this, 'maybe_auto_update_on_scheduled_days' ), PHP_INT_MAX - 4, 2 );
+		add_filter( 'auto_update_theme', array( $this, 'maybe_auto_update_on_scheduled_days' ), PHP_INT_MAX - 4, 2 );
+		add_filter( 'auto_update_translation', array( $this, 'maybe_auto_update_on_scheduled_days' ), PHP_INT_MAX - 4, 2 );
 	}
 
 	/**

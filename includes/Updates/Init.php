@@ -12,9 +12,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+use UpdateBee\Abilities\Receipt;
 use UpdateBee\Functions;
 use UpdateBee\Logs;
 use UpdateBee\Options;
+use UpdateBee\Tables\Table_Logs;
 
 /**
  * Bootstrap update filters and cron fallbacks.
@@ -174,14 +176,34 @@ class Init {
 	 *
 	 * @param bool        $skip_delay Whether to ignore the plugin and theme update delay.
 	 * @param string|null $batch_id   Version 4 UUID for this run, or null to generate one.
-	 * @return array{status: string, results: array<string, list<object>>, run_id?: string} Run status and WordPress update results.
+	 * @return array{status: string, results: array<string, mixed>, run_id?: string, items?: array<int, mixed>} Run status, updater results, and receipt items.
 	 */
 	public static function run_auto_updates( bool $skip_delay = false, ?string $batch_id = null ): array {
+		if ( is_string( $batch_id ) && wp_is_uuid( $batch_id, 4 ) ) {
+			$prior = Run_Record::stored( $batch_id );
+			if ( is_array( $prior ) ) {
+				return Run_Record::outcome( $prior, $batch_id );
+			}
+		}
+
 		if ( self::update_in_progress() ) {
 			return array(
 				'status'  => 'running',
 				'results' => array(),
 			);
+		}
+
+		$claimed = null;
+		if ( is_string( $batch_id ) && wp_is_uuid( $batch_id, 4 ) ) {
+			if ( ! Run_Record::claim( $batch_id ) ) {
+				$prior = Run_Record::stored( $batch_id );
+
+				return is_array( $prior ) ? Run_Record::outcome( $prior, $batch_id ) : array(
+					'status'  => 'running',
+					'results' => array(),
+				);
+			}
+			$claimed = $batch_id;
 		}
 
 		if ( $skip_delay ) {
@@ -202,22 +224,69 @@ class Init {
 		// The check above cached auto_updater.lock. create_lock() must read the current
 		// row so it can reclaim an expired lock, and must not delete a newer lock.
 		wp_cache_delete( 'auto_updater.lock', 'options' );
-		$run_id = '';
+		$run_id  = '';
+		$started = false;
 		try {
 			// This calls the function directly, so the wp_maybe_auto_update action never fires.
 			$run_id = Logs::begin_batch( 'automatic', $batch_id );
-			wp_maybe_auto_update();
+			if ( null === $claimed ) {
+				if ( ! Run_Record::claim( $run_id ) ) {
+					$started = false;
+				} else {
+					$claimed = $run_id;
+					$started = true;
+				}
+			} else {
+				$started = true;
+			}
+			if ( $started ) {
+				wp_maybe_auto_update();
+			}
 		} finally {
 			Logs::end_batch( 'automatic' );
 			remove_filter( 'wp_doing_cron', '__return_true' );
 			remove_action( 'automatic_updates_complete', $capture );
 		}
 
+		if ( ! $started ) {
+			$prior = Run_Record::stored( $run_id );
+
+			return is_array( $prior ) ? Run_Record::outcome( $prior, $run_id ) : array(
+				'status'  => 'running',
+				'results' => array(),
+			);
+		}
+
+		$reported = self::reported_updates( $results );
+		$rows     = Table_Logs::get_logs_by_batch_id( $run_id );
+		$receipt  = Receipt::from_log_rows( $run_id, $rows, ! $reported );
+		Run_Record::complete( $run_id, $receipt, $results );
+
 		return array(
 			'status'  => 'completed',
 			'results' => $results,
 			'run_id'  => $run_id,
+			'items'   => $receipt['items'],
 		);
+	}
+
+	/**
+	 * Whether the updater reported any update attempt.
+	 *
+	 * An empty list is a pass that installed nothing. A non-empty list happened
+	 * even when this plugin did not write a log row for it.
+	 *
+	 * @param array<string, mixed> $results WordPress automatic update results.
+	 * @return bool True when at least one type has a result.
+	 */
+	private static function reported_updates( array $results ): bool {
+		foreach ( $results as $updates ) {
+			if ( is_array( $updates ) && array() !== $updates ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**

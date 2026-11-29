@@ -51,6 +51,13 @@ class Delay_Updates {
 	private static $skip_delay = false;
 
 	/**
+	 * How many plan reads are suspending first-seen stamp writes.
+	 *
+	 * @var int
+	 */
+	private static $suspend_stamps = 0;
+
+	/**
 	 * Return a class instance.
 	 *
 	 * @return Delay_Updates
@@ -114,6 +121,23 @@ class Delay_Updates {
 	 */
 	public static function skip_for_request(): void {
 		self::$skip_delay = true;
+	}
+
+	/**
+	 * Read update data without creating first-seen stamps.
+	 *
+	 * The normal update transient path still writes stamps. This only wraps a read.
+	 *
+	 * @param callable $callback Read to run.
+	 * @return mixed Callback result.
+	 */
+	public static function without_stamps( callable $callback ) {
+		++self::$suspend_stamps;
+		try {
+			return $callback();
+		} finally {
+			--self::$suspend_stamps;
+		}
 	}
 
 	/**
@@ -183,8 +207,7 @@ class Delay_Updates {
 			return self::is_site_health_item( $item );
 		}
 
-		unset( $plugin_updates[ $plugin_file ] );
-		$this->save_stamps( self::PLUGIN_OPTION, $plugin_updates );
+		$this->forget_stamp( self::PLUGIN_OPTION, $plugin_file );
 
 		return $update;
 	}
@@ -231,8 +254,7 @@ class Delay_Updates {
 			return self::is_site_health_item( $item );
 		}
 
-		unset( $theme_updates[ $theme_slug ] );
-		$this->save_stamps( self::THEME_OPTION, $theme_updates );
+		$this->forget_stamp( self::THEME_OPTION, $theme_slug );
 
 		return $update;
 	}
@@ -244,6 +266,10 @@ class Delay_Updates {
 	 * @return mixed Unchanged transient.
 	 */
 	public function maybe_set_delay_for_plugin_updates( $update ) {
+		if ( self::$suspend_stamps > 0 ) {
+			return $update;
+		}
+
 		if ( ! is_object( $update ) || empty( $update->response ) || ! is_array( $update->response ) ) {
 			return $update;
 		}
@@ -280,6 +306,10 @@ class Delay_Updates {
 	 * @return mixed Unchanged transient.
 	 */
 	public function maybe_set_delay_for_theme_updates( $update ) {
+		if ( self::$suspend_stamps > 0 ) {
+			return $update;
+		}
+
 		if ( ! is_object( $update ) || ! isset( $update->response ) || ! is_array( $update->response ) ) {
 			return $update;
 		}
@@ -398,5 +428,24 @@ class Delay_Updates {
 	 */
 	private function save_stamps( string $option_key, array $stamps ): void {
 		update_site_option( $option_key, $stamps );
+	}
+
+	/**
+	 * Remove one stamp from the map currently stored.
+	 *
+	 * A snapshot taken before the decision is not written back, so a stamp
+	 * another request already removed stays removed.
+	 *
+	 * @param string $option_key Site option key.
+	 * @param string $id         Plugin file or theme stylesheet.
+	 */
+	private function forget_stamp( string $option_key, string $id ): void {
+		$stamps = $this->get_stamps( $option_key );
+		if ( ! isset( $stamps[ $id ] ) ) {
+			return;
+		}
+
+		unset( $stamps[ $id ] );
+		$this->save_stamps( $option_key, $stamps );
 	}
 }

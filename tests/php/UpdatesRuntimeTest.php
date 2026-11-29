@@ -871,6 +871,7 @@ class UpdatesRuntimeTest extends TestCase {
 		$filters = array();
 		$this->stub_force_update_hooks( $filters );
 		MonkeyFunctions\when( 'get_option' )->justReturn( false );
+		MonkeyFunctions\when( 'add_option' )->justReturn( true );
 		MonkeyFunctions\expect( 'delete_option' )->never();
 		MonkeyFunctions\expect( 'wp_cache_delete' )->once()->with( 'auto_updater.lock', 'options' );
 		MonkeyFunctions\expect( 'wp_maybe_auto_update' )->once();
@@ -889,6 +890,7 @@ class UpdatesRuntimeTest extends TestCase {
 		$filters = array();
 		$calls   = array();
 		$this->stub_force_update_hooks( $filters );
+		MonkeyFunctions\when( 'add_option' )->justReturn( true );
 		MonkeyFunctions\when( 'get_option' )->alias(
 			static function ( $option ) use ( &$calls ) {
 				$calls[] = 'get_option';
@@ -919,6 +921,7 @@ class UpdatesRuntimeTest extends TestCase {
 				array( 'auto_updater.lock', 'options' ),
 				array( 'auto_updater.lock', 'options' ),
 				'wp_maybe_auto_update',
+				'get_option',
 			),
 			$calls
 		);
@@ -953,6 +956,15 @@ class UpdatesRuntimeTest extends TestCase {
 	 */
 	private function stub_force_update_hooks( array &$filters ): void {
 		MonkeyFunctions\when( 'wp_generate_uuid4' )->justReturn( '11111111-1111-4111-8111-111111111111' );
+		MonkeyFunctions\when( 'wp_is_uuid' )->alias(
+			static function ( $uuid ) {
+				return is_string( $uuid ) && 1 === preg_match( '/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/', $uuid );
+			}
+		);
+		MonkeyFunctions\when( 'admin_url' )->justReturn( 'https://example.test/wp-admin/tools.php?page=updatebee' );
+		MonkeyFunctions\when( 'is_multisite' )->justReturn( false );
+		MonkeyFunctions\when( 'add_query_arg' )->returnArg( 2 );
+		MonkeyFunctions\when( 'sanitize_title' )->returnArg( 1 );
 		MonkeyFunctions\when( 'add_filter' )->alias(
 			static function ( $hook ) use ( &$filters ) {
 				$filters[] = $hook;

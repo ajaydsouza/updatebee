@@ -1529,6 +1529,23 @@ class LogsTest extends TestCase {
 				'Version' => '1.7.3',
 			)
 		);
+		MonkeyFunctions\when( 'wp_get_theme' )->alias(
+			static function () {
+				return new class() {
+					/**
+					 * Theme header value.
+					 *
+					 * @param string $key Header key.
+					 * @return string
+					 */
+					public function get( $key ) {
+						unset( $key );
+
+						return '1.7.3';
+					}
+				};
+			}
+		);
 	}
 
 	/**
