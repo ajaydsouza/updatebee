@@ -682,6 +682,9 @@ const UpcomingUpdates = () => {
 				enableGlobalSearch: true,
 				enableHiding: false,
 				enableSorting: true,
+				filterBy: {
+					operators: [ 'contains' ],
+				},
 				getValue: ( { item } ) =>
 					`${ item.Name } ${ item.TypeLabel }`.trim(),
 				render: ( { item } ) => (
@@ -698,6 +701,9 @@ const UpcomingUpdates = () => {
 				label: __( 'Version', 'updatebee' ),
 				enableGlobalSearch: true,
 				enableSorting: true,
+				filterBy: {
+					operators: [ 'contains' ],
+				},
 				getValue: ( { item } ) => versionLabel( item ),
 				render: ( { item } ) => versionLabel( item ),
 			},
