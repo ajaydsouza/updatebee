@@ -367,17 +367,24 @@ class Logs {
 	/**
 	 * Open a batch for an update run.
 	 *
-	 * A second call keeps the UUID already opened for this run.
+	 * A version 4 UUID is kept when the caller supplies one. Cron and the admin
+	 * screen omit it and receive a generated id. A second call keeps the UUID
+	 * already opened for this run.
 	 *
-	 * @param string $owner automatic|manual.
+	 * @param string      $owner    automatic|manual.
+	 * @param string|null $batch_id Version 4 UUID, or null to generate one.
 	 * @return string Batch UUID.
 	 */
-	public static function begin_batch( string $owner ): string {
+	public static function begin_batch( string $owner, ?string $batch_id = null ): string {
 		if ( is_string( self::$batch_id ) && '' !== self::$batch_id ) {
 			return self::$batch_id;
 		}
 
-		self::$batch_id    = wp_generate_uuid4();
+		if ( ! is_string( $batch_id ) || ! wp_is_uuid( $batch_id, 4 ) ) {
+			$batch_id = wp_generate_uuid4();
+		}
+
+		self::$batch_id    = $batch_id;
 		self::$batch_owner = $owner;
 
 		return self::$batch_id;

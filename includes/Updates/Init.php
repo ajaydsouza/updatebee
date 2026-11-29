@@ -172,11 +172,12 @@ class Init {
 	 * This can change the site by updating core, plugins, themes, and translations.
 	 * A held WordPress updater lock does not start another run.
 	 *
-	 * @param bool $skip_delay Whether to ignore the plugin and theme update delay.
-	 * @return array{status: string, results: array<string, list<object>>} Run status and WordPress update results.
+	 * @param bool        $skip_delay Whether to ignore the plugin and theme update delay.
+	 * @param string|null $batch_id   Version 4 UUID for this run, or null to generate one.
+	 * @return array{status: string, results: array<string, list<object>>, run_id?: string} Run status and WordPress update results.
 	 */
-	public static function run_auto_updates( bool $skip_delay = false ): array {
-		if ( self::auto_updater_lock_is_held() ) {
+	public static function run_auto_updates( bool $skip_delay = false, ?string $batch_id = null ): array {
+		if ( self::update_in_progress() ) {
 			return array(
 				'status'  => 'running',
 				'results' => array(),
@@ -201,9 +202,10 @@ class Init {
 		// The check above cached auto_updater.lock. create_lock() must read the current
 		// row so it can reclaim an expired lock, and must not delete a newer lock.
 		wp_cache_delete( 'auto_updater.lock', 'options' );
+		$run_id = '';
 		try {
 			// This calls the function directly, so the wp_maybe_auto_update action never fires.
-			Logs::begin_batch( 'automatic' );
+			$run_id = Logs::begin_batch( 'automatic', $batch_id );
 			wp_maybe_auto_update();
 		} finally {
 			Logs::end_batch( 'automatic' );
@@ -214,6 +216,7 @@ class Init {
 		return array(
 			'status'  => 'completed',
 			'results' => $results,
+			'run_id'  => $run_id,
 		);
 	}
 
@@ -223,10 +226,11 @@ class Init {
 	 * Matches WP_Upgrader::create_lock(): auto_updater.lock stores a Unix timestamp
 	 * and stays valid for one hour. An expired lock is left for WordPress to reclaim.
 	 * That read is cached, so an expired timestamp is dropped before this returns.
+	 * Manual plugin and theme installs check this same lock before they claim a request.
 	 *
 	 * @return bool True when another update run is still in progress.
 	 */
-	private static function auto_updater_lock_is_held(): bool {
+	public static function update_in_progress(): bool {
 		$lock = get_option( 'auto_updater.lock' );
 		if ( ! $lock ) {
 			return false;

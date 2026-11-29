@@ -386,6 +386,45 @@ class Table_Logs extends Tables {
 	}
 
 	/**
+	 * Every row written for one batch.
+	 *
+	 * A run is one batch, so this reads the whole batch rather than one page.
+	 *
+	 * @param string $batch_id Batch UUID.
+	 * @return array<int, array<string, mixed>> Log rows, oldest first.
+	 */
+	public static function get_logs_by_batch_id( string $batch_id ): array {
+		global $wpdb;
+
+		$batch_id = self::sanitize_batch_id( $batch_id );
+		if ( ! is_string( $batch_id ) || ! is_object( $wpdb ) || ! isset( $wpdb->base_prefix ) ) {
+			return array();
+		}
+
+		if ( ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'get_results' ) ) {
+			return array();
+		}
+
+		$table_name = \esc_sql( static::get_table_name() );
+
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name escaped with esc_sql.
+		$results = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT * FROM `{$table_name}` WHERE batch_id = %s ORDER BY id ASC",
+				$batch_id
+			),
+			ARRAY_A
+		);
+		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter
+
+		if ( ! is_array( $results ) ) {
+			return array();
+		}
+
+		return $results;
+	}
+
+	/**
 	 * Statuses that mean an update was installed or attempted.
 	 *
 	 * @var array<int, string>

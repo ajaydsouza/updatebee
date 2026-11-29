@@ -9,10 +9,18 @@ namespace UpdateBee\Tests;
 
 use Brain\Monkey\Functions as MonkeyFunctions;
 use UpdateBee\Abilities\Actions;
+use UpdateBee\Abilities\Manual_Run;
 use UpdateBee\Abilities\Policy;
 use UpdateBee\Abilities\Read;
+use UpdateBee\Abilities\Receipt;
 use UpdateBee\Abilities\Registry;
+use UpdateBee\Logs;
 use UpdateBee\Options;
+use UpdateBee\Updates\Version_Controlled;
+
+require_once __DIR__ . '/WP_Ajax_Upgrader_Skin_Stub.php';
+require_once __DIR__ . '/Plugin_Upgrader_Stub.php';
+require_once __DIR__ . '/Theme_Upgrader_Stub.php';
 
 /**
  * Abilities API test case.
@@ -20,11 +28,44 @@ use UpdateBee\Options;
 class AbilitiesTest extends TestCase {
 
 	/**
+	 * Request id used by install tests.
+	 */
+	private const REQUEST_ID = '11111111-1111-4111-8111-111111111111';
+
+	/**
 	 * Ability arguments captured from wp_register_ability().
 	 *
 	 * @var array<string, array<string, mixed>>
 	 */
 	private static $abilities = array();
+
+	/**
+	 * Stored manual-run records for the current test.
+	 *
+	 * @var array<string, mixed>
+	 */
+	private $manual_run_options = array();
+
+	/**
+	 * Site options returned to Options::get_options().
+	 *
+	 * @var array<string, mixed>
+	 */
+	private $site_options = array();
+
+	/**
+	 * Unix time stored in auto_updater.lock, or null when the lock is free.
+	 *
+	 * @var int|null
+	 */
+	private $updater_lock = null;
+
+	/**
+	 * Database object before this test.
+	 *
+	 * @var object|null
+	 */
+	private $wpdb_before = null;
 
 	/**
 	 * Category arguments captured from wp_register_ability_category().
@@ -38,16 +79,27 @@ class AbilitiesTest extends TestCase {
 	 */
 	protected function setUp(): void {
 		parent::setUp();
-		self::$abilities  = array();
-		self::$categories = array();
+		self::$abilities   = array();
+		self::$categories  = array();
+		$this->wpdb_before = $GLOBALS['wpdb'] ?? null;
 		Options::flush_cache();
+		Version_Controlled::flush_cache();
+		ManualRunProbe::reset();
+		$this->manual_run_options = array();
+		$this->site_options       = array();
+		$this->updater_lock       = null;
 	}
 
 	/**
 	 * Clear the options cache after each test.
 	 */
 	protected function tearDown(): void {
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restores the database double after the test.
+		$GLOBALS['wpdb'] = $this->wpdb_before;
+		Logs::end_batch( 'manual' );
+		Logs::end_batch( 'automatic' );
 		Options::flush_cache();
+		Version_Controlled::flush_cache();
 		parent::tearDown();
 	}
 
@@ -114,6 +166,7 @@ class AbilitiesTest extends TestCase {
 			'updatebee/get-available-updates',
 			'updatebee/get-logs',
 			'updatebee/get-log',
+			'updatebee/get-update-run',
 			'updatebee/get-fatal-findings',
 			'updatebee/get-update-plan',
 			'updatebee/get-update-schedule',
@@ -124,13 +177,21 @@ class AbilitiesTest extends TestCase {
 			'updatebee/refresh-updates',
 			'updatebee/schedule-update-checks',
 			'updatebee/run-auto-updates',
+			'updatebee/install-plugin-update',
+			'updatebee/install-theme-update',
+		);
+
+		$install_permissions = array(
+			'updatebee/install-plugin-update' => array( Registry::class, 'can_install_plugin_update' ),
+			'updatebee/install-theme-update'  => array( Registry::class, 'can_install_theme_update' ),
 		);
 
 		foreach ( $expected as $name ) {
 			$this->assertArrayHasKey( $name, self::$abilities );
 			$this->assertTrue( self::$abilities[ $name ]['meta']['public'] );
 			$this->assertTrue( self::$abilities[ $name ]['meta']['show_in_rest'] );
-			$this->assertSame( array( Registry::class, 'can_execute' ), self::$abilities[ $name ]['permission_callback'] );
+			$permission = $install_permissions[ $name ] ?? array( Registry::class, 'can_execute' );
+			$this->assertSame( $permission, self::$abilities[ $name ]['permission_callback'] );
 		}
 
 		$this->assertTrue( self::$abilities['updatebee/get-update-policy']['meta']['annotations']['readonly'] );
@@ -143,6 +204,28 @@ class AbilitiesTest extends TestCase {
 		$this->assertFalse( self::$abilities['updatebee/run-auto-updates']['meta']['annotations']['readonly'] );
 		$this->assertFalse( self::$abilities['updatebee/run-auto-updates']['meta']['annotations']['idempotent'] );
 		$this->assertStringContainsString( 'can change the site', self::$abilities['updatebee/run-auto-updates']['description'] );
+		$this->assertFalse( self::$abilities['updatebee/run-auto-updates']['input_schema']['additionalProperties'] );
+		$this->assertArrayHasKey( 'request_id', self::$abilities['updatebee/run-auto-updates']['input_schema']['properties'] );
+		$this->assertTrue( self::$abilities['updatebee/get-update-run']['meta']['annotations']['readonly'] );
+		$this->assertFalse( self::$abilities['updatebee/get-update-run']['meta']['annotations']['destructive'] );
+		$this->assertTrue( self::$abilities['updatebee/get-update-run']['meta']['annotations']['idempotent'] );
+		$this->assertStringContainsString( 'does not install updates', self::$abilities['updatebee/get-update-run']['description'] );
+		$this->assertSame( array( 'run_id' ), self::$abilities['updatebee/get-update-run']['input_schema']['required'] );
+
+		foreach ( array( 'updatebee/install-plugin-update', 'updatebee/install-theme-update' ) as $name ) {
+			$this->assertFalse( self::$abilities[ $name ]['meta']['annotations']['readonly'] );
+			$this->assertTrue( self::$abilities[ $name ]['meta']['annotations']['destructive'] );
+			$this->assertTrue( self::$abilities[ $name ]['meta']['annotations']['idempotent'] );
+			$this->assertStringContainsString( 'same request_id again returns the earlier result', self::$abilities[ $name ]['description'] );
+			$this->assertStringContainsString( 'different version is refused', self::$abilities[ $name ]['description'] );
+			$this->assertStringContainsString( 'does not update any other', self::$abilities[ $name ]['description'] );
+			$this->assertFalse( self::$abilities[ $name ]['input_schema']['additionalProperties'] );
+			$this->assertContains( 'request_id', self::$abilities[ $name ]['input_schema']['required'] );
+			$this->assertContains( 'version', self::$abilities[ $name ]['input_schema']['required'] );
+		}
+
+		$this->assertContains( 'file', self::$abilities['updatebee/install-plugin-update']['input_schema']['required'] );
+		$this->assertContains( 'stylesheet', self::$abilities['updatebee/install-theme-update']['input_schema']['required'] );
 	}
 
 	/**
@@ -347,12 +430,11 @@ class AbilitiesTest extends TestCase {
 			}
 		);
 
-		$this->assertSame(
-			array(
-				'message' => 'No updates were installed.',
-			),
-			Actions::run_auto_updates()
-		);
+		$result = Actions::run_auto_updates();
+
+		$this->assertSame( 'No updates were installed.', $result['message'] );
+		$this->assertSame( '11111111-1111-4111-8111-111111111111', $result['run_id'] );
+		$this->assertSame( 'no_changes', $result['items'][0]['outcome'] );
 	}
 
 	/**
@@ -376,12 +458,47 @@ class AbilitiesTest extends TestCase {
 			}
 		);
 
-		$this->assertSame(
-			array(
-				'message' => '1 plugin updated.',
-			),
-			Actions::run_auto_updates()
+		$result = Actions::run_auto_updates();
+
+		$this->assertSame( '1 plugin updated.', $result['message'] );
+		$this->assertSame( '11111111-1111-4111-8111-111111111111', $result['run_id'] );
+		$this->assertSame( 'no_changes', $result['items'][0]['outcome'] );
+	}
+
+	/**
+	 * A caller-supplied request id is the automatic run id.
+	 */
+	public function test_run_auto_updates_uses_the_request_id_as_the_run_id(): void {
+		$this->stub_force_update_run(
+			static function () {
+				return array();
+			}
 		);
+
+		$result = Actions::run_auto_updates(
+			array(
+				'request_id' => '33333333-3333-4333-8333-333333333333',
+			)
+		);
+
+		$this->assertSame( '33333333-3333-4333-8333-333333333333', $result['run_id'] );
+	}
+
+	/**
+	 * An invalid request id does not start an automatic run.
+	 */
+	public function test_run_auto_updates_refuses_an_invalid_request_id(): void {
+		MonkeyFunctions\when( 'wp_is_uuid' )->justReturn( false );
+		MonkeyFunctions\expect( 'wp_maybe_auto_update' )->never();
+
+		$result = Actions::run_auto_updates(
+			array(
+				'request_id' => 'not-a-uuid',
+			)
+		);
+
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertSame( 'updatebee_invalid_run', $result->get_error_code() );
 	}
 
 	/**
@@ -390,7 +507,13 @@ class AbilitiesTest extends TestCase {
 	 * @param callable $results Results WordPress would return.
 	 */
 	private function stub_force_update_run( callable $results ): void {
+		$this->stub_receipt_helpers();
 		MonkeyFunctions\when( 'wp_generate_uuid4' )->justReturn( '11111111-1111-4111-8111-111111111111' );
+		MonkeyFunctions\when( 'wp_is_uuid' )->alias(
+			static function ( $uuid ) {
+				return is_string( $uuid ) && 1 === preg_match( '/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/', $uuid );
+			}
+		);
 		$this->stub_option_helpers();
 		MonkeyFunctions\when( 'get_site_option' )->justReturn( array() );
 		MonkeyFunctions\when( 'get_site_transient' )->justReturn( (object) array( 'response' => array() ) );
@@ -501,5 +624,617 @@ class AbilitiesTest extends TestCase {
 		MonkeyFunctions\when( 'current_user_can' )->justReturn( false );
 
 		$this->assertFalse( Registry::can_execute() );
+	}
+
+	/**
+	 * Read access does not grant plugin or theme installs, and the two update caps stay separate.
+	 */
+	public function test_install_permissions_stay_separate_from_read_access(): void {
+		MonkeyFunctions\when( 'is_multisite' )->justReturn( false );
+		MonkeyFunctions\when( 'is_network_admin' )->justReturn( false );
+		MonkeyFunctions\when( 'is_plugin_active_for_network' )->justReturn( false );
+
+		$caps = array();
+		MonkeyFunctions\when( 'current_user_can' )->alias(
+			static function ( $cap ) use ( &$caps ) {
+				return in_array( $cap, $caps, true );
+			}
+		);
+
+		$caps = array();
+		$this->assertFalse( Registry::can_execute() );
+		$this->assertFalse( Registry::can_install_plugin_update() );
+		$this->assertFalse( Registry::can_install_theme_update() );
+
+		$caps = array( 'manage_options' );
+		$this->assertTrue( Registry::can_execute() );
+		$this->assertFalse( Registry::can_install_plugin_update() );
+		$this->assertFalse( Registry::can_install_theme_update() );
+
+		$caps = array( 'update_plugins' );
+		$this->assertFalse( Registry::can_install_plugin_update() );
+		$this->assertFalse( Registry::can_install_theme_update() );
+
+		$caps = array( 'manage_options', 'update_plugins' );
+		$this->assertTrue( Registry::can_install_plugin_update() );
+		$this->assertFalse( Registry::can_install_theme_update() );
+
+		$caps = array( 'manage_options', 'update_themes' );
+		$this->assertFalse( Registry::can_install_plugin_update() );
+		$this->assertTrue( Registry::can_install_theme_update() );
+	}
+
+	/**
+	 * A different offered version is refused and does not install the plugin.
+	 */
+	public function test_install_plugin_update_refuses_a_different_version(): void {
+		$this->stub_manual_install();
+
+		$result = Manual_Run::install_plugin( $this->plugin_request( 'hello.php', '9.9' ) );
+
+		$this->assert_install_error( $result, 'updatebee_offer_mismatch' );
+		$this->assertSame( array(), $this->manual_run_options );
+		$this->assertSame( array(), ManualRunProbe::$plugin_upgrades );
+	}
+
+	/**
+	 * A blocked plugin is refused.
+	 */
+	public function test_install_plugin_update_refuses_a_blocked_plugin(): void {
+		$this->stub_manual_install();
+		$this->site_options = array(
+			'blocked_plugins' => array( 'updatebee-manual-plain' ),
+		);
+
+		$result = Manual_Run::install_plugin( $this->plugin_request( 'updatebee-manual-plain/plugin.php', '2.0' ) );
+
+		$this->assert_install_error( $result, 'updatebee_update_blocked' );
+		$this->assertSame( array(), $this->manual_run_options );
+		$this->assertSame( array(), ManualRunProbe::$plugin_upgrades );
+	}
+
+	/**
+	 * A version-controlled plugin is refused.
+	 */
+	public function test_install_plugin_update_refuses_a_version_controlled_plugin(): void {
+		$this->stub_manual_install();
+		$this->make_version_controlled_plugin();
+
+		$result = Manual_Run::install_plugin( $this->plugin_request( 'updatebee-manual-vc/plugin.php', '2.0' ) );
+
+		$this->assert_install_error( $result, 'updatebee_version_controlled' );
+		$this->assertSame( array(), $this->manual_run_options );
+		$this->assertSame( array(), ManualRunProbe::$plugin_upgrades );
+	}
+
+	/**
+	 * A different offered version is refused and does not install the theme.
+	 */
+	public function test_install_theme_update_refuses_a_different_version(): void {
+		$this->stub_manual_install();
+
+		$result = Manual_Run::install_theme( $this->theme_request( 'twentytwentyfive', '9.9' ) );
+
+		$this->assert_install_error( $result, 'updatebee_offer_mismatch' );
+		$this->assertSame( array(), $this->manual_run_options );
+		$this->assertSame( array(), ManualRunProbe::$theme_upgrades );
+	}
+
+	/**
+	 * A version-controlled theme is refused.
+	 */
+	public function test_install_theme_update_refuses_a_version_controlled_theme(): void {
+		$this->stub_manual_install();
+		$this->make_version_controlled_theme();
+
+		$result = Manual_Run::install_theme( $this->theme_request( 'updatebee-manual-vc-theme', '2.0' ) );
+
+		$this->assert_install_error( $result, 'updatebee_version_controlled' );
+		$this->assertSame( array(), $this->manual_run_options );
+		$this->assertSame( array(), ManualRunProbe::$theme_upgrades );
+	}
+
+	/**
+	 * A held updater lock returns busy and writes no request record.
+	 */
+	public function test_install_plugin_update_returns_busy_when_an_update_is_running(): void {
+		$this->stub_manual_install();
+		$this->updater_lock = time();
+
+		$result = Manual_Run::install_plugin( $this->plugin_request( 'hello.php', '2.0' ) );
+
+		$this->assert_install_error( $result, 'updatebee_update_in_progress' );
+		$data = $result->get_error_data();
+		$this->assertIsArray( $data );
+		$this->assertSame( 409, $data['status'] );
+		$this->assertSame( array(), $this->manual_run_options );
+		$this->assertSame( array(), ManualRunProbe::$plugin_upgrades );
+	}
+
+	/**
+	 * The same request id replays the plugin result and does not install again.
+	 */
+	public function test_install_plugin_update_replays_the_same_request_id(): void {
+		$this->stub_manual_install();
+		MonkeyFunctions\expect( 'wp_update_plugins' )->never();
+		MonkeyFunctions\expect( 'wp_update_themes' )->never();
+
+		$first = Manual_Run::install_plugin( $this->plugin_request( 'hello.php', '2.0' ) );
+
+		$this->assertSame( self::REQUEST_ID, $first['run_id'] );
+		$this->assertSame( 'completed', $first['status'] );
+		$this->assertFalse( $first['replayed'] );
+		$this->assertSame( 'installed', $first['items'][0]['outcome'] );
+		$this->assertSame( 'hello.php', $first['items'][0]['id'] );
+		$this->assertSame( '2.0', $first['items'][0]['installed_version'] );
+		$this->assertSame( 41, $first['items'][0]['log_id'] );
+		$this->assertStringContainsString( 'tab=logs', $first['items'][0]['log_url'] );
+		$this->assertTrue( $first['items'][0]['checks']['offer_matched'] );
+		$this->assertSame( self::REQUEST_ID, ManualRunProbe::$batch_id );
+
+		$second = Manual_Run::install_plugin( $this->plugin_request( 'hello.php', '2.0' ) );
+
+		$this->assertSame( 'installed', $second['items'][0]['outcome'] );
+		$this->assertTrue( $second['replayed'] );
+		$this->assertSame( '2.0', $second['items'][0]['installed_version'] );
+		$this->assertCount( 1, ManualRunProbe::$plugin_upgrades );
+		$this->assertSame( array( 'hello.php' ), ManualRunProbe::$plugin_upgrades[0] );
+
+		$looked_up = Read::get_update_run(
+			array(
+				'run_id' => self::REQUEST_ID,
+			)
+		);
+
+		$this->assertSame( self::REQUEST_ID, $looked_up['run_id'] );
+		$this->assertSame( 'installed', $looked_up['items'][0]['outcome'] );
+		$this->assertSame( '2.0', $looked_up['items'][0]['installed_version'] );
+		$this->assertSame( 41, $looked_up['items'][0]['log_id'] );
+		$this->assertCount( 1, ManualRunProbe::$plugin_upgrades );
+	}
+
+	/**
+	 * A theme install returns the pinned version.
+	 */
+	public function test_install_theme_update_returns_the_pinned_version(): void {
+		$this->stub_manual_install();
+
+		$result = Manual_Run::install_theme(
+			$this->theme_request( 'twentytwentyfive', '2.0', '22222222-2222-4222-8222-222222222222' )
+		);
+
+		$this->assertSame( '22222222-2222-4222-8222-222222222222', $result['run_id'] );
+		$this->assertSame( 'theme', $result['items'][0]['type'] );
+		$this->assertSame( 'twentytwentyfive', $result['items'][0]['id'] );
+		$this->assertSame( '1.0', $result['items'][0]['from_version'] );
+		$this->assertSame( '2.0', $result['items'][0]['installed_version'] );
+		$this->assertSame( 'installed', $result['items'][0]['outcome'] );
+		$this->assertFalse( $result['replayed'] );
+		$this->assertCount( 1, ManualRunProbe::$theme_upgrades );
+	}
+
+	/**
+	 * The same request id cannot install a theme or a different version.
+	 */
+	public function test_install_request_id_conflicts_for_a_different_target(): void {
+		$this->stub_manual_install();
+		Manual_Run::install_plugin( $this->plugin_request( 'hello.php', '2.0' ) );
+
+		$theme = Manual_Run::install_theme( $this->theme_request( 'twentytwentyfive', '2.0' ) );
+		$this->assert_install_error( $theme, 'updatebee_request_conflict' );
+		$theme_data = $theme->get_error_data();
+		$this->assertIsArray( $theme_data );
+		$this->assertSame( 409, $theme_data['status'] );
+		$this->assertSame( array(), ManualRunProbe::$theme_upgrades );
+
+		$version = Manual_Run::install_plugin( $this->plugin_request( 'hello.php', '3.0' ) );
+		$this->assert_install_error( $version, 'updatebee_request_conflict' );
+		$this->assertCount( 1, ManualRunProbe::$plugin_upgrades );
+	}
+
+	/**
+	 * An item that is already on the requested version is no_changes and can be read back.
+	 */
+	public function test_install_plugin_update_reports_no_changes_when_already_installed(): void {
+		$this->stub_manual_install();
+		ManualRunProbe::$plugin_version = '2.0';
+
+		$first = Manual_Run::install_plugin( $this->plugin_request( 'hello.php', '2.0' ) );
+
+		$this->assertSame( 'no_changes', $first['items'][0]['outcome'] );
+		$this->assertSame( '2.0', $first['items'][0]['installed_version'] );
+		$this->assertNull( $first['items'][0]['log_id'] );
+		$this->assertSame( array(), ManualRunProbe::$plugin_upgrades );
+
+		$looked_up = Read::get_update_run(
+			array(
+				'run_id' => self::REQUEST_ID,
+			)
+		);
+
+		$this->assertSame( 'no_changes', $looked_up['items'][0]['outcome'] );
+		$this->assertSame( '2.0', $looked_up['items'][0]['installed_version'] );
+		$this->assertSame( array(), ManualRunProbe::$plugin_upgrades );
+	}
+
+	/**
+	 * Held and older successful rows map to held and rolled_back.
+	 */
+	public function test_receipt_maps_held_and_rolled_back_log_rows(): void {
+		$this->stub_receipt_helpers();
+
+		$receipt = Receipt::from_log_rows(
+			self::REQUEST_ID,
+			array(
+				array(
+					'id'            => 7,
+					'slug'          => 'akismet',
+					'from_version'  => '5.0',
+					'to_version'    => '5.1',
+					'update_type'   => 'plugin',
+					'update_status' => 'delayed',
+					'raw'           => 'Waiting for the delay.',
+				),
+				array(
+					'id'            => 8,
+					'slug'          => 'twentytwentyfive',
+					'from_version'  => '2.0',
+					'to_version'    => '1.9',
+					'update_type'   => 'theme',
+					'update_status' => 'success',
+					'raw'           => 'Rolled back.',
+				),
+				array(
+					'id'            => 9,
+					'slug'          => 'hello',
+					'from_version'  => '1.0',
+					'to_version'    => '2.0',
+					'update_type'   => 'plugin',
+					'update_status' => 'failure',
+					'raw'           => 'Install failed.',
+				),
+			)
+		);
+
+		$this->assertSame( 'held', $receipt['items'][0]['outcome'] );
+		$this->assertSame( '1.0', $receipt['items'][2]['installed_version'] );
+		$this->assertSame( 'failed', $receipt['items'][2]['outcome'] );
+		$this->assertSame( 'rolled_back', $receipt['items'][1]['outcome'] );
+		$this->assertSame( '1.9', $receipt['items'][1]['installed_version'] );
+		$this->assertSame( 7, $receipt['items'][0]['log_id'] );
+	}
+
+	/**
+	 * An unknown id is not a run. A running claim with no rows is still running.
+	 */
+	public function test_get_update_run_reports_missing_and_running_claims(): void {
+		$this->stub_manual_install();
+
+		$missing = Read::get_update_run(
+			array(
+				'run_id' => '44444444-4444-4444-8444-444444444444',
+			)
+		);
+
+		$this->assertInstanceOf( \WP_Error::class, $missing );
+		$this->assertSame( 'updatebee_run_not_found', $missing->get_error_code() );
+
+		$this->manual_run_options[ 'updatebee_manual_run_' . self::REQUEST_ID ] = array(
+			'type'       => 'plugin',
+			'id'         => 'hello.php',
+			'version'    => '2.0',
+			'status'     => 'running',
+			'updated_at' => time(),
+			'result'     => null,
+		);
+
+		$running = Read::get_update_run(
+			array(
+				'run_id' => self::REQUEST_ID,
+			)
+		);
+
+		$this->assertSame( self::REQUEST_ID, $running['run_id'] );
+		$this->assertSame( 'running', $running['status'] );
+		$this->assertSame( array(), $running['items'] );
+
+		ManualRunProbe::$log_rows[ self::REQUEST_ID ][] = array(
+			'id'            => 41,
+			'slug'          => 'hello.php',
+			'from_version'  => '1.0',
+			'to_version'    => '2.0',
+			'update_type'   => 'plugin',
+			'update_status' => 'success',
+			'raw'           => 'Plugin updated.',
+		);
+
+		$from_logs = Read::get_update_run(
+			array(
+				'run_id' => self::REQUEST_ID,
+			)
+		);
+
+		$this->assertSame( 'completed', $from_logs['status'] );
+		$this->assertSame( 'installed', $from_logs['items'][0]['outcome'] );
+		$this->assertSame( 41, $from_logs['items'][0]['log_id'] );
+	}
+
+	/**
+	 * Stub the reads and option store used by a manual install.
+	 */
+	private function stub_manual_install(): void {
+		$this->stub_receipt_helpers();
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Test double for $wpdb.
+		$GLOBALS['wpdb'] = new class() {
+			/**
+			 * Table prefix used by Table_Logs.
+			 *
+			 * @var string
+			 */
+			public $base_prefix = 'wp_';
+
+			/**
+			 * Return the batch id passed to the prepared query.
+			 *
+			 * @param string $query SQL.
+			 * @param mixed  ...$args Prepared values.
+			 * @return string Batch id.
+			 */
+			public function prepare( $query, ...$args ) {
+				unset( $query );
+
+				return isset( $args[0] ) ? (string) $args[0] : '';
+			}
+
+			/**
+			 * Rows the stub upgrader stored for that batch.
+			 *
+			 * @param string $query  Prepared batch id.
+			 * @param string $output Output shape.
+			 * @return array<int, array<string, mixed>> Log rows.
+			 */
+			public function get_results( $query, $output = ARRAY_A ) {
+				unset( $output );
+				$batch = is_string( $query ) ? $query : '';
+
+				return ManualRunProbe::$log_rows[ $batch ] ?? array();
+			}
+		};
+		$this->stub_option_helpers();
+		ManualRunProbe::reset();
+		ManualRunProbe::$plugin_version = '1.0';
+		ManualRunProbe::$plugin_target  = '2.0';
+		ManualRunProbe::$theme_version  = '1.0';
+		ManualRunProbe::$theme_target   = '2.0';
+
+		$options = &$this->manual_run_options;
+		$lock    = &$this->updater_lock;
+		MonkeyFunctions\when( 'get_option' )->alias(
+			static function ( $key, $fallback = false ) use ( &$options, &$lock ) {
+				if ( 'auto_updater.lock' === $key ) {
+					return null === $lock ? false : $lock;
+				}
+
+				return $options[ $key ] ?? $fallback;
+			}
+		);
+		MonkeyFunctions\when( 'add_option' )->alias(
+			static function ( $key, $value = '', $deprecated = '', $autoload = 'yes' ) use ( &$options ) {
+				unset( $deprecated, $autoload );
+				if ( array_key_exists( $key, $options ) ) {
+					return false;
+				}
+
+				$options[ $key ] = $value;
+				return true;
+			}
+		);
+		MonkeyFunctions\when( 'update_option' )->alias(
+			static function ( $key, $value ) use ( &$options ) {
+				$options[ $key ] = $value;
+				return true;
+			}
+		);
+		MonkeyFunctions\when( 'get_site_option' )->alias(
+			function ( $key, $fallback = false ) {
+				if ( 'updatebee_options' === $key ) {
+					return $this->site_options;
+				}
+
+				return $fallback;
+			}
+		);
+		MonkeyFunctions\when( 'get_plugins' )->justReturn(
+			array(
+				'hello.php'                         => array(
+					'Name'    => 'Hello Dolly',
+					'Version' => '1.0',
+				),
+				'updatebee-manual-plain/plugin.php' => array(
+					'Name'    => 'Plain',
+					'Version' => '1.0',
+				),
+				'updatebee-manual-vc/plugin.php'    => array(
+					'Name'    => 'Version Controlled',
+					'Version' => '1.0',
+				),
+			)
+		);
+		MonkeyFunctions\when( 'get_theme_root' )->justReturn( sys_get_temp_dir() . '/updatebee-manual-run-themes-absent' );
+		MonkeyFunctions\when( 'wp_get_themes' )->justReturn(
+			array(
+				'twentytwentyfive'          => true,
+				'updatebee-manual-vc-theme' => true,
+			)
+		);
+		MonkeyFunctions\when( 'get_plugin_data' )->alias(
+			static function () {
+				return array(
+					'Version' => ManualRunProbe::$plugin_version,
+				);
+			}
+		);
+		MonkeyFunctions\when( 'wp_get_theme' )->alias(
+			static function () {
+				return new class() {
+					/**
+					 * Theme header value.
+					 *
+					 * @param string $key Header key.
+					 * @return string Header value.
+					 */
+					public function get( $key ) {
+						unset( $key );
+
+						return ManualRunProbe::$theme_version;
+					}
+				};
+			}
+		);
+		MonkeyFunctions\when( 'sanitize_text_field' )->returnArg( 1 );
+		MonkeyFunctions\when( 'current_user_can' )->justReturn( true );
+		MonkeyFunctions\when( 'wp_is_uuid' )->alias(
+			static function ( $uuid ) {
+				return is_string( $uuid ) && 1 === preg_match( '/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/', $uuid );
+			}
+		);
+		MonkeyFunctions\when( 'get_site_transient' )->alias(
+			static function ( $key ) {
+				if ( 'update_plugins' === $key ) {
+					return (object) array(
+						'response' => array(
+							'hello.php' => (object) array(
+								'new_version' => '2.0',
+								'package'     => 'https://example.com/hello.zip',
+							),
+							'updatebee-manual-plain/plugin.php' => (object) array(
+								'new_version' => '2.0',
+								'package'     => 'https://example.com/plain.zip',
+							),
+							'updatebee-manual-vc/plugin.php' => (object) array(
+								'new_version' => '2.0',
+								'package'     => 'https://example.com/vc.zip',
+							),
+						),
+					);
+				}
+
+				if ( 'update_themes' === $key ) {
+					return (object) array(
+						'response' => array(
+							'twentytwentyfive'          => array(
+								'new_version' => '2.0',
+								'package'     => 'https://example.com/theme.zip',
+							),
+							'updatebee-manual-vc-theme' => array(
+								'new_version' => '2.0',
+								'package'     => 'https://example.com/vc-theme.zip',
+							),
+						),
+					);
+				}
+
+				return false;
+			}
+		);
+	}
+
+	/**
+	 * Stub the admin URL used on every receipt item.
+	 */
+	private function stub_receipt_helpers(): void {
+		MonkeyFunctions\when( 'is_multisite' )->justReturn( false );
+		MonkeyFunctions\when( 'sanitize_title' )->returnArg( 1 );
+		MonkeyFunctions\when( 'admin_url' )->alias(
+			static function ( $path = '' ) {
+				return 'https://example.test/wp-admin/' . ltrim( (string) $path, '/' );
+			}
+		);
+		MonkeyFunctions\when( 'add_query_arg' )->alias(
+			static function ( $args, $url = '' ) {
+				if ( ! is_array( $args ) ) {
+					return (string) $url;
+				}
+
+				$url    = (string) $url;
+				$joiner = str_contains( $url, '?' ) ? '&' : '?';
+
+				return $url . $joiner . http_build_query( $args );
+			}
+		);
+	}
+
+	/**
+	 * Plugin install input.
+	 *
+	 * @param string $file    Plugin basename.
+	 * @param string $version Requested version.
+	 * @return array<string, string> Ability input.
+	 */
+	private function plugin_request( string $file, string $version ): array {
+		return array(
+			'file'       => $file,
+			'version'    => $version,
+			'request_id' => self::REQUEST_ID,
+		);
+	}
+
+	/**
+	 * Theme install input.
+	 *
+	 * @param string $stylesheet Theme stylesheet.
+	 * @param string $version    Requested version.
+	 * @param string $request_id Request id.
+	 * @return array<string, string> Ability input.
+	 */
+	private function theme_request( string $stylesheet, string $version, string $request_id = self::REQUEST_ID ): array {
+		return array(
+			'stylesheet' => $stylesheet,
+			'version'    => $version,
+			'request_id' => $request_id,
+		);
+	}
+
+	/**
+	 * Assert an install error code.
+	 *
+	 * @param mixed  $result   Ability result.
+	 * @param string $code     Expected error code.
+	 */
+	private function assert_install_error( $result, string $code ): void {
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertSame( $code, $result->get_error_code() );
+	}
+
+	/**
+	 * Create a plugin directory git checkout.
+	 */
+	private function make_version_controlled_plugin(): void {
+		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
+			define( 'WP_PLUGIN_DIR', sys_get_temp_dir() . '/updatebee-manual-run-plugins' );
+		}
+
+		$dir = WP_PLUGIN_DIR . '/updatebee-manual-vc';
+		if ( ! is_dir( $dir . '/.git' ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable checkout marker.
+			mkdir( $dir . '/.git', 0777, true );
+		}
+
+		Version_Controlled::flush_cache();
+	}
+
+	/**
+	 * Create a theme directory git checkout.
+	 */
+	private function make_version_controlled_theme(): void {
+		$root = sys_get_temp_dir() . '/updatebee-manual-run-themes';
+		$dir  = $root . '/updatebee-manual-vc-theme';
+		if ( ! is_dir( $dir . '/.git' ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable checkout marker.
+			mkdir( $dir . '/.git', 0777, true );
+		}
+
+		MonkeyFunctions\when( 'get_theme_root' )->justReturn( $root );
+		Version_Controlled::flush_cache();
 	}
 }
