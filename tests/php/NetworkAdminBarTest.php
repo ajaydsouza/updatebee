@@ -9,12 +9,21 @@ namespace UpdateBee\Tests;
 
 use Brain\Monkey\Functions as MonkeyFunctions;
 use UpdateBee\Admin\Network_Admin_Bar;
+use UpdateBee\Options;
 use WP_Admin_Bar;
 
 /**
  * Network_Admin_Bar reorder test case.
  */
 class NetworkAdminBarTest extends TestCase {
+
+	/**
+	 * Reset cached options after toolbar tests.
+	 */
+	protected function tearDown(): void {
+		Options::flush_cache();
+		parent::tearDown();
+	}
 
 	/**
 	 * Updates moves directly under Dashboard, and a second call keeps that order.
@@ -210,6 +219,47 @@ class NetworkAdminBarTest extends TestCase {
 	}
 
 	/**
+	 * Automatic Updates opens the saved default screen.
+	 */
+	public function test_automatic_updates_href_follows_the_default_screen(): void {
+		$bar = new WP_Admin_Bar();
+		$bar->add_node(
+			array(
+				'id'    => 'network-admin',
+				'title' => 'Network Admin',
+			)
+		);
+
+		$this->stub_toolbar_menu( 'dashboard' );
+		( new Network_Admin_Bar() )->add_menu_items( $bar );
+
+		$dashboard = $bar->get_node( 'updatebee-network-automatic-updates' );
+		$this->assertIsArray( $dashboard );
+		$this->assertSame(
+			'https://example.com/wp-admin/network/settings.php?page=updatebee&tab=dashboard',
+			$dashboard['href']
+		);
+
+		Options::flush_cache();
+		$upcoming_bar = new WP_Admin_Bar();
+		$upcoming_bar->add_node(
+			array(
+				'id'    => 'network-admin',
+				'title' => 'Network Admin',
+			)
+		);
+		$this->stub_toolbar_menu( 'upcoming' );
+		( new Network_Admin_Bar() )->add_menu_items( $upcoming_bar );
+
+		$upcoming = $upcoming_bar->get_node( 'updatebee-network-automatic-updates' );
+		$this->assertIsArray( $upcoming );
+		$this->assertSame(
+			'https://example.com/wp-admin/network/settings.php?page=updatebee&tab=upcoming',
+			$upcoming['href']
+		);
+	}
+
+	/**
 	 * Single-site requests do not change toolbar order.
 	 */
 	public function test_skips_reorder_when_not_multisite(): void {
@@ -221,6 +271,53 @@ class NetworkAdminBarTest extends TestCase {
 		( new Network_Admin_Bar() )->reorder_menu_items( $bar );
 
 		$this->assertSame( $before, array_keys( $bar->nodes ) );
+	}
+
+	/**
+	 * Stub the checks used while adding Network Admin links.
+	 *
+	 * @param string $default_screen Saved default screen.
+	 */
+	private function stub_toolbar_menu( string $default_screen ): void {
+		Options::flush_cache();
+		MonkeyFunctions\when( 'is_multisite' )->justReturn( true );
+		MonkeyFunctions\when( 'is_plugin_active_for_network' )->justReturn( true );
+		MonkeyFunctions\when( 'is_network_admin' )->justReturn( true );
+		MonkeyFunctions\when( 'plugin_basename' )->justReturn( 'updatebee/updatebee.php' );
+		MonkeyFunctions\when( 'current_user_can' )->justReturn( true );
+		MonkeyFunctions\when( 'apply_filters' )->returnArg( 2 );
+		MonkeyFunctions\when( 'wp_parse_args' )->alias(
+			static function ( $args, $defaults ) {
+				return array_merge( $defaults, is_array( $args ) ? $args : array() );
+			}
+		);
+		MonkeyFunctions\when( 'get_site_option' )->justReturn(
+			array(
+				'default_screen' => $default_screen,
+			)
+		);
+		MonkeyFunctions\when( 'sanitize_key' )->alias(
+			static function ( $key ) {
+				return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $key ) );
+			}
+		);
+		MonkeyFunctions\when( 'sanitize_title' )->returnArg( 1 );
+		MonkeyFunctions\when( 'esc_url_raw' )->returnArg( 1 );
+		MonkeyFunctions\when( 'add_query_arg' )->alias(
+			static function ( $args, $url ) {
+				return $url . '&' . http_build_query( $args );
+			}
+		);
+		MonkeyFunctions\when( 'admin_url' )->alias(
+			static function ( $path = '' ) {
+				return 'https://example.com/wp-admin/' . ltrim( (string) $path, '/' );
+			}
+		);
+		MonkeyFunctions\when( 'network_admin_url' )->alias(
+			static function ( $path = '' ) {
+				return 'https://example.com/wp-admin/network/' . ltrim( (string) $path, '/' );
+			}
+		);
 	}
 
 	/**

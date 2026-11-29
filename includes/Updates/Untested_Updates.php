@@ -66,11 +66,7 @@ class Untested_Updates {
 			return $update;
 		}
 
-		if ( ! $this->is_enabled() || $this->item_allows_untested( 'plugin', (string) $item->plugin ) ) {
-			return $update;
-		}
-
-		if ( $this->is_tested_with_current_wordpress( $item ) ) {
+		if ( ! Update_Plan::untested_blocks( 'plugin', (string) $item->plugin, $item, $this ) ) {
 			return $update;
 		}
 
@@ -95,17 +91,29 @@ class Untested_Updates {
 			return $update;
 		}
 
-		if ( ! $this->is_enabled() || $this->item_allows_untested( 'theme', (string) $item->theme ) ) {
-			return $update;
-		}
-
-		if ( $this->is_tested_with_current_wordpress( $item ) ) {
+		if ( ! Update_Plan::untested_blocks( 'theme', (string) $item->theme, $item, $this ) ) {
 			return $update;
 		}
 
 		$this->log_block( 'theme', (string) $item->theme, $item );
 
 		return false;
+	}
+
+	/**
+	 * Whether this offer is blocked because it is untested with this WordPress version.
+	 *
+	 * @param string $type plugin or theme.
+	 * @param string $id   Plugin file or theme stylesheet.
+	 * @param object $item Update offer.
+	 * @return bool True when automatic installs stay off.
+	 */
+	public function blocks_update( string $type, string $id, object $item ): bool {
+		if ( ! $this->is_enabled() || $this->item_allows_untested( $type, $id ) ) {
+			return false;
+		}
+
+		return ! $this->is_tested_with_current_wordpress( $item );
 	}
 
 	/**

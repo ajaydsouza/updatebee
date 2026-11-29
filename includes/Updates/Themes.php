@@ -62,35 +62,37 @@ class Themes {
 
 		$theme_stylesheet = (string) $item->theme;
 
-		if ( ! Functions::auto_updates_enabled( $theme_stylesheet, 'theme' ) ) {
+		if ( ! Update_Plan::auto_updates_enabled( $theme_stylesheet, 'theme' ) ) {
 			return false;
 		}
 
-		if ( Functions::auto_updates_patches_only( $theme_stylesheet, 'theme' ) ) {
-			$new_version     = isset( $item->new_version ) ? (string) $item->new_version : '';
-			$current_version = Functions::get_theme_current_version( $theme_stylesheet );
-
-			if ( ! Functions::is_patch_update( $current_version, $new_version ) ) {
-				if ( Upgrade_Notice_Keywords::cuts_the_line( $item ) ) {
-					return true;
-				}
-
-				$reason = '';
-				if ( ! Functions::is_version_parseable( $current_version ) && ! Functions::is_version_parseable( $new_version ) ) {
-					$reason = __( 'Installed and offered versions cannot be parsed', 'updatebee' );
-				} elseif ( ! Functions::is_version_parseable( $current_version ) ) {
-					$reason = __( 'Installed version cannot be parsed', 'updatebee' );
-				} elseif ( ! Functions::is_version_parseable( $new_version ) ) {
-					$reason = __( 'Offered version cannot be parsed', 'updatebee' );
-				} else {
-					$reason = __( 'Update is not a patch update', 'updatebee' );
-				}
-				Functions::log_patch_update_skipped( $theme_stylesheet, 'theme', $current_version, $new_version, $reason );
-
-				return false;
-			}
+		if ( ! Functions::auto_updates_patches_only( $theme_stylesheet, 'theme' ) ) {
+			return true;
 		}
 
-		return true;
+		$new_version     = isset( $item->new_version ) ? (string) $item->new_version : '';
+		$current_version = Functions::get_theme_current_version( $theme_stylesheet );
+
+		$offer = array(
+			'new_version'    => $new_version,
+			'upgrade_notice' => isset( $item->upgrade_notice ) && is_string( $item->upgrade_notice ) ? $item->upgrade_notice : '',
+		);
+		if ( ! Update_Plan::held_by_patch_policy( 'theme', $theme_stylesheet, $current_version, $offer ) ) {
+			return true;
+		}
+
+		$reason = '';
+		if ( ! Functions::is_version_parseable( $current_version ) && ! Functions::is_version_parseable( $new_version ) ) {
+			$reason = __( 'Installed and offered versions cannot be parsed', 'updatebee' );
+		} elseif ( ! Functions::is_version_parseable( $current_version ) ) {
+			$reason = __( 'Installed version cannot be parsed', 'updatebee' );
+		} elseif ( ! Functions::is_version_parseable( $new_version ) ) {
+			$reason = __( 'Offered version cannot be parsed', 'updatebee' );
+		} else {
+			$reason = __( 'Update is not a patch update', 'updatebee' );
+		}
+		Functions::log_patch_update_skipped( $theme_stylesheet, 'theme', $current_version, $new_version, $reason );
+
+		return false;
 	}
 }

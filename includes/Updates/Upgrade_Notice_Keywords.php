@@ -64,11 +64,11 @@ class Upgrade_Notice_Keywords {
 			return $update;
 		}
 
-		if ( ! self::cuts_the_line( $item ) ) {
+		if ( ! Update_Plan::notice_cuts_the_line( $item ) ) {
 			return $update;
 		}
 
-		if ( ! Functions::auto_updates_enabled( (string) $item->plugin, 'plugin' ) ) {
+		if ( ! Update_Plan::auto_updates_enabled( (string) $item->plugin, 'plugin' ) ) {
 			return $update;
 		}
 
@@ -89,11 +89,11 @@ class Upgrade_Notice_Keywords {
 			return $update;
 		}
 
-		if ( ! self::cuts_the_line( $item ) ) {
+		if ( ! Update_Plan::notice_cuts_the_line( $item ) ) {
 			return $update;
 		}
 
-		if ( ! Functions::auto_updates_enabled( (string) $item->theme, 'theme' ) ) {
+		if ( ! Update_Plan::auto_updates_enabled( (string) $item->theme, 'theme' ) ) {
 			return $update;
 		}
 

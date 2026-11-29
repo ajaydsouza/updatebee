@@ -12,6 +12,7 @@ use ReflectionClass;
 use UpdateBee\Options;
 use UpdateBee\Updates\Delay_Updates;
 use UpdateBee\Updates\Upcoming;
+use UpdateBee\Updates\Update_Plan;
 use UpdateBee\Updates\Version_Controlled;
 
 /**
@@ -183,13 +184,18 @@ class UpcomingTest extends TestCase {
 		$stamp = time();
 		$next  = $stamp + HOUR_IN_SECONDS;
 		$this->stub_site_clock();
+		$stamps                        = $this->hello_stamp( $stamp, '1.1' );
+		$stamps['akismet/akismet.php'] = array(
+			'version' => '5.1',
+			'time'    => $stamp - ( 3 * DAY_IN_SECONDS ),
+		);
 		$this->stub_list_helpers(
 			array(
 				'plugin_auto_updates' => 'on',
 				'delay_updates'       => 2,
 			),
 			null,
-			$this->hello_stamp( $stamp, '1.1' )
+			$stamps
 		);
 		$interval = 12 * HOUR_IN_SECONDS;
 		MonkeyFunctions\when( 'wp_get_scheduled_event' )->alias(
@@ -657,6 +663,24 @@ class UpcomingTest extends TestCase {
 		$this->assertSame( 'eligible', $other['Readiness'] );
 		$this->assertSame( $this->moment( $next ), $other['InstallsAt'] );
 		$this->assertTrue( $other['CanUpdate'] );
+
+		$plan = array();
+		foreach ( Update_Plan::items() as $item ) {
+			$plan[ $item['id'] ] = $item;
+		}
+
+		$this->assertSame( 'skip', $plan['hello.php']['action'] );
+		$this->assertSame( 'no_package', $plan['hello.php']['reason'] );
+		$this->assertSame( '1.0', $plan['hello.php']['from_version'] );
+		$this->assertSame( '1.1', $plan['hello.php']['to_version'] );
+		$this->assertNull( $plan['hello.php']['next_eligible_run'] );
+		$this->assertSame( 'install', $plan['akismet/akismet.php']['action'] );
+		$this->assertSame( 'ready', $plan['akismet/akismet.php']['reason'] );
+		$this->assertSame( $next, $plan['akismet/akismet.php']['next_eligible_run'] );
+		$this->assertSame( 'skip', $plan['chosen']['action'] );
+		$this->assertSame( 'no_package', $plan['chosen']['reason'] );
+		$this->assertSame( 'install', $plan['other']['action'] );
+		$this->assertSame( 'ready', $plan['other']['reason'] );
 	}
 
 	/**
@@ -674,13 +698,22 @@ class UpcomingTest extends TestCase {
 			$this->hello_stamp( $stamp, '1.1' )
 		);
 
-		$list = Upcoming::get_list();
+		$before = time();
+		$list   = Upcoming::get_list();
+		$after  = time();
 
 		$this->assertNull( $list['next_run'] );
 		$this->assertSame( 0, $list['eligible'] );
-		$this->assertSame( 1, $list['waiting'] );
+		$this->assertSame( 2, $list['waiting'] );
 		$this->assertNull( $list['last_run'] );
-		$this->assertSame( 'Not scheduled', $this->row_by_id( $list, 'akismet/akismet.php' )['Schedule'] );
+		$schedule = $this->row_by_id( $list, 'akismet/akismet.php' )['Schedule'];
+		$this->assertIsString( $schedule );
+		$this->assertStringStartsWith( 'Delayed until ', $schedule );
+		$shown = \DateTimeImmutable::createFromFormat( '!Y-m-d H:i', substr( $schedule, strlen( 'Delayed until ' ) ), new \DateTimeZone( 'UTC' ) );
+		$this->assertInstanceOf( \DateTimeImmutable::class, $shown );
+		$projected = $shown->getTimestamp();
+		$this->assertGreaterThanOrEqual( $before + ( 2 * DAY_IN_SECONDS ) - 59, $projected );
+		$this->assertLessThanOrEqual( $after + ( 2 * DAY_IN_SECONDS ), $projected );
 	}
 
 	/**
@@ -737,10 +770,11 @@ class UpcomingTest extends TestCase {
 	}
 
 	/**
-	 * A matching upgrade notice still receives an install time.
+	 * A matching upgrade notice skips the patch limit and the delay.
 	 */
 	public function test_upgrade_notice_keyword_keeps_a_non_patch_on_the_schedule(): void {
 		$stamp = time();
+		$next  = $stamp + HOUR_IN_SECONDS;
 		$this->stub_site_clock();
 		MonkeyFunctions\when( 'wp_strip_all_tags' )->returnArg( 1 );
 		$this->stub_list_helpers(
@@ -754,11 +788,23 @@ class UpcomingTest extends TestCase {
 			$this->hello_stamp( $stamp, '2.0.0' ),
 			$this->hello_plugin( '1.0.0' )
 		);
+		MonkeyFunctions\when( 'wp_get_scheduled_event' )->alias(
+			static function ( $hook ) use ( $next ) {
+				if ( 'wp_version_check' !== $hook ) {
+					return false;
+				}
+
+				return (object) array(
+					'timestamp' => $next,
+					'interval'  => DAY_IN_SECONDS,
+				);
+			}
+		);
 
 		$row = $this->row_by_id( Upcoming::get_list(), 'hello.php' );
 
 		$this->assertSame(
-			'Delayed until ' . gmdate( 'Y-m-d H:i', $stamp + DAY_IN_SECONDS ),
+			'Scheduled for ' . gmdate( 'Y-m-d H:i', $next ),
 			$row['Schedule']
 		);
 	}

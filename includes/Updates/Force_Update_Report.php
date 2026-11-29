@@ -34,10 +34,18 @@ class Force_Update_Report {
 	/**
 	 * Summarize the updates WordPress attempted.
 	 *
-	 * @param array<string, list<object>> $results WordPress automatic update results.
+	 * A run that throws is not an empty successful pass. That case names the
+	 * interruption instead of reporting that nothing was installed.
+	 *
+	 * @param array<string, list<object>> $results     WordPress automatic update results.
+	 * @param bool                        $interrupted True when the updater threw before the run finished.
 	 * @return string Update summary.
 	 */
-	public static function message( array $results ): string {
+	public static function message( array $results, bool $interrupted = false ): string {
+		if ( $interrupted && array() === $results ) {
+			return __( 'Automatic updates stopped before the run finished.', 'updatebee' );
+		}
+
 		$messages = array();
 		$failed   = array();
 		$counts   = array_fill_keys( array( 'plugin', 'theme', 'translation' ), 0 );
@@ -85,6 +93,9 @@ class Force_Update_Report {
 				__( 'Failed to update %s.', 'updatebee' ),
 				implode( wp_get_list_item_separator(), $failed )
 			);
+		}
+		if ( $interrupted ) {
+			$messages[] = __( 'The update run stopped before it finished.', 'updatebee' );
 		}
 
 		if ( ! $results ) {

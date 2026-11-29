@@ -14,8 +14,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+use UpdateBee\Abilities\Receipt;
 use UpdateBee\Tables\Table_Logs;
 use UpdateBee\Updates\Fatal_Detection;
+use UpdateBee\Updates\Run_Record;
 use UpdateBee\Updates\Upgrade_Notice_Keywords;
 
 /**
@@ -66,6 +68,16 @@ class Logs {
 	 * @var string|null
 	 */
 	private static $batch_owner = null;
+
+	/**
+	 * Log row ids inserted for the batch that is open, or the batch that just closed.
+	 *
+	 * Callers read this list because insert_log() does not return an id.
+	 * It is cleared when the next batch opens.
+	 *
+	 * @var array<int, int>
+	 */
+	private static $written_log_ids = array();
 
 	/**
 	 * Whether the wp_maybe_auto_update action opened the current automatic batch.
@@ -161,7 +173,7 @@ class Logs {
 					$raw        = $resolved['raw'];
 					$stacktrace = $resolved['stacktrace'];
 					delete_site_option( self::CORE_VERSION_OPTION );
-					$this->insert_log( $name, $slug, $user_id, (string) $prev_version, $current_version, 'automatic', $update_type, $status, $raw, $stacktrace );
+					$this->insert_log( $name, $slug, $user_id, (string) $prev_version, $current_version, 'automatic', $update_type, $status, $raw, $stacktrace, $current_version );
 					break;
 				case 'plugin':
 					foreach ( $results as $plugin ) {
@@ -200,7 +212,8 @@ class Logs {
 						$marked     = $this->mark_security_release( $status, $plugin->item, $raw );
 						$status     = $marked['status'];
 						$raw        = $marked['raw'];
-						$this->insert_log( $name, $slug, $user_id, $prev_version, $new_version, 'automatic', $update_type, $status, $raw, $stacktrace );
+						$measured   = sanitize_text_field( (string) $plugin_info_current_version );
+						$this->insert_log( $name, $slug, $user_id, $prev_version, $new_version, 'automatic', $update_type, $status, $raw, $stacktrace, $measured );
 					}
 					break;
 				case 'theme':
@@ -233,7 +246,8 @@ class Logs {
 						$marked     = $this->mark_security_release( $status, $theme->item, $raw );
 						$status     = $marked['status'];
 						$raw        = $marked['raw'];
-						$this->insert_log( $name, $slug, $user_id, $prev_version, $current_version, 'automatic', $update_type, $status, $raw, $stacktrace );
+						$measured   = Functions::get_theme_current_version( $slug );
+						$this->insert_log( $name, $slug, $user_id, $prev_version, $current_version, 'automatic', $update_type, $status, $raw, $stacktrace, $measured );
 					}
 					break;
 				case 'translation':
@@ -360,25 +374,62 @@ class Logs {
 			return;
 		}
 
+		$run_id                            = is_string( self::$batch_id ) ? self::$batch_id : '';
 		self::$automatic_action_owns_batch = false;
 		self::end_batch( 'automatic' );
+		self::store_finished_automatic_run( $run_id );
+	}
+
+	/**
+	 * Persist the receipt for an automatic batch this action closed.
+	 *
+	 * Log rows from that batch are the receipt. A batch that is still open is
+	 * not stored here, so a lookup during the run stays running.
+	 *
+	 * @param string $run_id Batch id.
+	 */
+	private static function store_finished_automatic_run( string $run_id ): void {
+		if ( ! wp_is_uuid( $run_id, 4 ) ) {
+			return;
+		}
+
+		$rows    = Table_Logs::get_logs_by_batch_id( $run_id );
+		$receipt = Receipt::from_log_rows( $run_id, $rows, true );
+		if ( is_array( Run_Record::stored( $run_id ) ) ) {
+			Run_Record::complete( $run_id, $receipt, array() );
+			return;
+		}
+
+		if ( ! Run_Record::claim( $run_id ) ) {
+			return;
+		}
+
+		Run_Record::complete( $run_id, $receipt, array() );
 	}
 
 	/**
 	 * Open a batch for an update run.
 	 *
-	 * A second call keeps the UUID already opened for this run.
+	 * A version 4 UUID is kept when the caller supplies one. Cron and the admin
+	 * screen omit it and receive a generated id. A second call keeps the UUID
+	 * already opened for this run.
 	 *
-	 * @param string $owner automatic|manual.
+	 * @param string      $owner    automatic|manual.
+	 * @param string|null $batch_id Version 4 UUID, or null to generate one.
 	 * @return string Batch UUID.
 	 */
-	public static function begin_batch( string $owner ): string {
+	public static function begin_batch( string $owner, ?string $batch_id = null ): string {
 		if ( is_string( self::$batch_id ) && '' !== self::$batch_id ) {
 			return self::$batch_id;
 		}
 
-		self::$batch_id    = wp_generate_uuid4();
-		self::$batch_owner = $owner;
+		if ( ! is_string( $batch_id ) || ! wp_is_uuid( $batch_id, 4 ) ) {
+			$batch_id = wp_generate_uuid4();
+		}
+
+		self::$batch_id        = $batch_id;
+		self::$batch_owner     = $owner;
+		self::$written_log_ids = array();
 
 		return self::$batch_id;
 	}
@@ -396,6 +447,28 @@ class Logs {
 		self::$batch_id                    = null;
 		self::$batch_owner                 = null;
 		self::$automatic_action_owns_batch = false;
+	}
+
+	/**
+	 * Row ids inserted since the current batch opened.
+	 *
+	 * @return array<int, int> Log row ids, oldest first.
+	 */
+	public static function written_log_ids(): array {
+		return self::$written_log_ids;
+	}
+
+	/**
+	 * Remember a log row inserted for the current batch.
+	 *
+	 * @param int $log_id Database id of the row that was stored.
+	 */
+	public static function remember_written_log_id( int $log_id ): void {
+		if ( $log_id <= 0 ) {
+			return;
+		}
+
+		self::$written_log_ids[] = $log_id;
 	}
 
 	/**
@@ -427,9 +500,10 @@ class Logs {
 	 * @param string $update_type     The type of the update. plugin|theme|translation|core.
 	 * @param string $status          Status of the upgrade. success|security|failure|blocked|skipped|delayed|install|deactivate|delete|rollback|update.
 	 * @param string $notes           Raw upgrade notes.
-	 * @param string $stacktrace      Serialized stack trace for manual debugging.
+	 * @param string $stacktrace         Serialized stack trace for manual debugging.
+	 * @param string $installed_version  Version measured on disk after the attempt.
 	 */
-	public function insert_log( $name, $slug, $user_id, $prev_version, $current_version, $update_offer, $update_type, $status = 'success', $notes = '', $stacktrace = '' ): void {
+	public function insert_log( $name, $slug, $user_id, $prev_version, $current_version, $update_offer, $update_type, $status = 'success', $notes = '', $stacktrace = '', $installed_version = null ): void {
 		global $wpdb;
 
 		$table_name = Table_Logs::get_table_name();
@@ -495,6 +569,11 @@ class Logs {
 			$formats[]         = '%s';
 		}
 
+		if ( is_string( $installed_version ) ) {
+			$row['installed_version'] = $installed_version;
+			$formats[]                = '%s';
+		}
+
 		$batch_id = self::current_batch_id();
 		if ( null !== $batch_id ) {
 			$row['batch_id'] = $batch_id;
@@ -502,10 +581,16 @@ class Logs {
 		}
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Custom logs table insert.
-		$wpdb->insert( $table_name, $row, $formats );
+		$inserted = $wpdb->insert( $table_name, $row, $formats );
+		if ( false !== $inserted && isset( $wpdb->insert_id ) ) {
+			self::remember_written_log_id( (int) $wpdb->insert_id );
+		}
 
 		/**
 		 * Run an action after saving the log entry.
+		 *
+		 * A listener runs after the row is stored. Its failure must not undo the
+		 * install that already committed.
 		 *
 		 * @param string $name            Upgrade name.
 		 * @param string $slug            Slug for the update.
@@ -516,7 +601,20 @@ class Logs {
 		 * @param string $status          Status of the upgrade.
 		 * @param string $notes           Raw upgrade notes.
 		 */
-		do_action( 'updatebee_after_log_insert', $name, $slug, $user_id, $prev_version, $current_version, $update_type, $status, $notes );
+		$had_current_filter = array_key_exists( 'wp_current_filter', $GLOBALS );
+		$current_filter     = $had_current_filter ? $GLOBALS['wp_current_filter'] : null;
+		try {
+			do_action( 'updatebee_after_log_insert', $name, $slug, $user_id, $prev_version, $current_version, $update_type, $status, $notes );
+		} catch ( \Throwable $thrown ) {
+			// The current-filter global is public. Hook nesting stays as WordPress left it: those fields are private.
+			if ( $had_current_filter ) {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the public current-filter stack a thrown listener left pushed.
+				$GLOBALS['wp_current_filter'] = $current_filter;
+			} else {
+				unset( $GLOBALS['wp_current_filter'] );
+			}
+			unset( $thrown );
+		}
 
 		$entry = array(
 			'name'          => $name,

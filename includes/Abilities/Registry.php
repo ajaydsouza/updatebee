@@ -155,6 +155,26 @@ class Registry {
 		);
 
 		self::register(
+			'get-update-run',
+			__( 'Get Update Run', 'updatebee' ),
+			__( 'Returns the receipt for one update run. run_id is the log batch id. A run that is still in progress has status running and no items yet. This does not install updates.', 'updatebee' ),
+			array( Read::class, 'get_update_run' ),
+			self::annotations( true, false, true ),
+			self::receipt_schema( false ),
+			self::object_schema(
+				array(
+					'run_id' => array(
+						'type'        => 'string',
+						'format'      => 'uuid',
+						'description' => __( 'Log batch id returned for the run.', 'updatebee' ),
+					),
+				),
+				array( 'run_id' ),
+				true
+			)
+		);
+
+		self::register(
 			'get-fatal-findings',
 			__( 'Get Fatal Findings', 'updatebee' ),
 			__( 'Returns fatal-error findings recorded for the current request after an update, plus any fatal that could not be attributed to one extension. enabled reports whether fatal detection is turned on. Findings are empty when this request has not inspected an update.', 'updatebee' ),
@@ -177,6 +197,15 @@ class Registry {
 				),
 				array( 'enabled', 'findings', 'unattributed' )
 			)
+		);
+
+		self::register(
+			'get-update-plan',
+			__( 'Get Update Plan', 'updatebee' ),
+			__( 'Predicts what the next automatic run would do with each pending plugin and theme offer. Each row includes the plugin basename or theme stylesheet, the installed and offered versions, the action (install, wait, or skip), the reason, and the next eligible run as a Unix timestamp or null. This does not install updates, write logs, or change delay stamps.', 'updatebee' ),
+			array( Read::class, 'get_update_plan' ),
+			self::annotations( true, false, true ),
+			self::update_plan_schema()
 		);
 
 		self::register(
@@ -267,10 +296,49 @@ class Registry {
 		self::register(
 			'run-auto-updates',
 			__( 'Run Automatic Updates', 'updatebee' ),
-			__( 'Runs WordPress automatic updates now for core, plugins, themes, and translations that the current policy allows. This can change the site by installing those updates. Items the policy blocks or leaves on manual updates are not updated.', 'updatebee' ),
+			__( 'Runs WordPress automatic updates now for core, plugins, themes, and translations that the current policy allows. This can change the site by installing those updates. Items the policy blocks or leaves on manual updates are not updated. An optional request_id is the run id. The result includes that id and one outcome for each logged item.', 'updatebee' ),
 			array( Actions::class, 'run_auto_updates' ),
 			self::annotations( false, true, false ),
-			self::message_schema()
+			self::auto_update_result_schema(),
+			self::object_schema(
+				array(
+					'request_id' => array(
+						'type'        => 'string',
+						'format'      => 'uuid',
+						'description' => __( 'Optional version 4 UUID used as the run id. Omit it to let UpdateBee generate one.', 'updatebee' ),
+					),
+				),
+				array(),
+				true
+			)
+		);
+
+		self::register(
+			'install-plugin-update',
+			__( 'Install Plugin Update', 'updatebee' ),
+			__( 'Installs one approved manual plugin update. file is the plugin basename, for example akismet/akismet.php. version must exactly match the version WordPress currently offers. request_id is a UUID. Sending the same request_id again returns the earlier result and does not install again. A different version is refused. The result is a receipt whose run_id is that request_id. This can change the site by installing that one plugin. It does not update any other plugin, theme, translation, or WordPress core. An update already in progress returns an error.', 'updatebee' ),
+			array( Manual_Run::class, 'install_plugin' ),
+			self::annotations( false, true, true ),
+			self::install_result_schema(),
+			self::install_input_schema(
+				'file',
+				__( 'Plugin basename, for example akismet/akismet.php.', 'updatebee' )
+			),
+			array( self::class, 'can_install_plugin_update' )
+		);
+
+		self::register(
+			'install-theme-update',
+			__( 'Install Theme Update', 'updatebee' ),
+			__( 'Installs one approved manual theme update. stylesheet is the theme directory, for example twentytwentyfive. version must exactly match the version WordPress currently offers. request_id is a UUID. Sending the same request_id again returns the earlier result and does not install again. A different version is refused. The result is a receipt whose run_id is that request_id. This can change the site by installing that one theme. It does not update any other plugin, theme, translation, or WordPress core. An update already in progress returns an error.', 'updatebee' ),
+			array( Manual_Run::class, 'install_theme' ),
+			self::annotations( false, true, true ),
+			self::install_result_schema(),
+			self::install_input_schema(
+				'stylesheet',
+				__( 'Theme stylesheet directory, for example twentytwentyfive.', 'updatebee' )
+			),
+			array( self::class, 'can_install_theme_update' )
 		);
 	}
 
@@ -289,6 +357,34 @@ class Registry {
 	}
 
 	/**
+	 * Whether the current user may install one plugin update.
+	 *
+	 * Read abilities stay on can_execute(). This check also requires update_plugins.
+	 *
+	 * @param mixed $input Ability input. Permission does not depend on it.
+	 * @return bool True when the user can manage UpdateBee and install plugin updates.
+	 */
+	public static function can_install_plugin_update( $input = null ): bool {
+		unset( $input );
+
+		return Functions::can_access_options() && current_user_can( 'update_plugins' );
+	}
+
+	/**
+	 * Whether the current user may install one theme update.
+	 *
+	 * Read abilities stay on can_execute(). This check also requires update_themes.
+	 *
+	 * @param mixed $input Ability input. Permission does not depend on it.
+	 * @return bool True when the user can manage UpdateBee and install theme updates.
+	 */
+	public static function can_install_theme_update( $input = null ): bool {
+		unset( $input );
+
+		return Functions::can_access_options() && current_user_can( 'update_themes' );
+	}
+
+	/**
 	 * Register one public ability.
 	 *
 	 * @param string               $name        Ability name without the updatebee/ prefix.
@@ -298,15 +394,16 @@ class Registry {
 	 * @param array<string, bool>  $annotations Behavior hints.
 	 * @param array<string, mixed> $output      Output JSON schema.
 	 * @param array<string, mixed> $input       Input JSON schema. Empty skips the schema.
+	 * @param callable|null        $permission  Permission callback. Null uses can_execute().
 	 */
-	private static function register( string $name, string $label, string $description, callable $execute, array $annotations, array $output, array $input = array() ): void {
+	private static function register( string $name, string $label, string $description, callable $execute, array $annotations, array $output, array $input = array(), ?callable $permission = null ): void {
 		$args = array(
 			'label'               => $label,
 			'description'         => $description,
 			'category'            => 'updatebee',
 			'output_schema'       => $output,
 			'execute_callback'    => $execute,
-			'permission_callback' => array( self::class, 'can_execute' ),
+			'permission_callback' => $permission ?? array( self::class, 'can_execute' ),
 			'meta'                => array(
 				'public'       => true,
 				'show_in_rest' => true,
@@ -728,6 +825,47 @@ class Registry {
 	}
 
 	/**
+	 * Schema for the predicted automatic-update plan.
+	 *
+	 * @return array<string, mixed> JSON schema.
+	 */
+	private static function update_plan_schema(): array {
+		return self::object_schema(
+			array(
+				'items' => array(
+					'type'        => 'array',
+					'description' => __( 'Pending plugin and theme offers.', 'updatebee' ),
+					'items'       => self::object_schema(
+						array(
+							'type'              => array(
+								'type' => 'string',
+								'enum' => array( 'plugin', 'theme' ),
+							),
+							'id'                => self::string_property( __( 'Plugin basename or theme stylesheet.', 'updatebee' ) ),
+							'from_version'      => self::string_property( __( 'Installed version.', 'updatebee' ) ),
+							'to_version'        => self::string_property( __( 'Offered version.', 'updatebee' ) ),
+							'action'            => array(
+								'type' => 'string',
+								'enum' => array( 'install', 'wait', 'skip' ),
+							),
+							'reason'            => array(
+								'type' => 'string',
+								'enum' => array( 'ready', 'delayed', 'weekday', 'blocked', 'skipped', 'version_controlled', 'patch_held', 'no_package', 'untested', 'not_scheduled' ),
+							),
+							'next_eligible_run' => array(
+								'type'        => array( 'integer', 'null' ),
+								'description' => __( 'Unix time of the next automatic install, or null when the offer will not auto-install.', 'updatebee' ),
+							),
+						),
+						array( 'type', 'id', 'from_version', 'to_version', 'action', 'reason', 'next_eligible_run' )
+					),
+				),
+			),
+			array( 'items' )
+		);
+	}
+
+	/**
 	 * Schema for the update-check schedule.
 	 *
 	 * @return array<string, mixed> JSON schema.
@@ -756,6 +894,138 @@ class Registry {
 				),
 			),
 			array( 'wp_cron_disabled', 'events' )
+		);
+	}
+
+	/**
+	 * Input schema for one pinned manual install.
+	 *
+	 * @param string $identifier  file or stylesheet.
+	 * @param string $description Identifier description.
+	 * @return array<string, mixed> JSON schema.
+	 */
+	private static function install_input_schema( string $identifier, string $description ): array {
+		return self::object_schema(
+			array(
+				$identifier  => array(
+					'type'        => 'string',
+					'minLength'   => 1,
+					'description' => $description,
+				),
+				'version'    => array(
+					'type'        => 'string',
+					'minLength'   => 1,
+					'description' => __( 'Offered version that must still be the current offer.', 'updatebee' ),
+				),
+				'request_id' => array(
+					'type'        => 'string',
+					'format'      => 'uuid',
+					'description' => __( 'Version 4 UUID for this install. Repeating it returns the earlier result.', 'updatebee' ),
+				),
+			),
+			array( $identifier, 'version', 'request_id' ),
+			true
+		);
+	}
+
+	/**
+	 * Schema for one pinned manual install result.
+	 *
+	 * @return array<string, mixed> JSON schema.
+	 */
+	private static function install_result_schema(): array {
+		return self::receipt_schema( true );
+	}
+
+	/**
+	 * Schema for one update-run receipt.
+	 *
+	 * @param bool $replayed Whether the receipt includes the replayed flag.
+	 * @return array<string, mixed> JSON schema.
+	 */
+	private static function receipt_schema( bool $replayed ): array {
+		$properties = array(
+			'run_id' => self::string_property( __( 'Log batch id for this run.', 'updatebee' ) ),
+			'status' => array(
+				'type' => 'string',
+				'enum' => array( 'completed', 'running' ),
+			),
+			'items'  => array(
+				'type'  => 'array',
+				'items' => self::receipt_item_schema(),
+			),
+		);
+		$required   = array( 'run_id', 'status', 'items' );
+		if ( $replayed ) {
+			$properties['replayed'] = self::bool_property( __( 'Whether this is the stored result of an earlier request with the same request id.', 'updatebee' ) );
+			$required[]             = 'replayed';
+		}
+
+		return self::object_schema( $properties, $required );
+	}
+
+	/**
+	 * Schema for one item in an update-run receipt.
+	 *
+	 * @return array<string, mixed> JSON schema.
+	 */
+	private static function receipt_item_schema(): array {
+		return self::object_schema(
+			array(
+				'type'              => self::string_property( __( 'Item type: plugin, theme, core, translation, or empty when the run changed nothing.', 'updatebee' ) ),
+				'id'                => self::string_property( __( 'Plugin basename, theme stylesheet, or the slug stored on the log row.', 'updatebee' ) ),
+				'outcome'           => array(
+					'type' => 'string',
+					'enum' => array( 'installed', 'held', 'failed', 'rolled_back', 'no_changes' ),
+				),
+				'from_version'      => self::string_property( __( 'Version before this item.', 'updatebee' ) ),
+				'to_version'        => self::string_property( __( 'Version the run targeted.', 'updatebee' ) ),
+				'installed_version' => self::string_property( __( 'Version left on disk.', 'updatebee' ) ),
+				'reason'            => self::string_property( __( 'Log note or the manual decision.', 'updatebee' ) ),
+				'checks'            => self::object_schema(
+					array(
+						'offer_matched'      => array(
+							'type'        => array( 'boolean', 'null' ),
+							'description' => __( 'Whether the offered version still matched this request.', 'updatebee' ),
+						),
+						'has_package'        => array(
+							'type'        => array( 'boolean', 'null' ),
+							'description' => __( 'Whether the offer included a package.', 'updatebee' ),
+						),
+						'blocked'            => self::bool_property( __( 'Whether policy blocked this item.', 'updatebee' ) ),
+						'version_controlled' => self::bool_property( __( 'Whether the item is version controlled.', 'updatebee' ) ),
+						'fatal'              => self::bool_property( __( 'Whether fatal detection recorded this item.', 'updatebee' ) ),
+					),
+					array( 'offer_matched', 'has_package', 'blocked', 'version_controlled', 'fatal' )
+				),
+				'log_id'            => array(
+					'type'        => array( 'integer', 'null' ),
+					'description' => __( 'Log row id for updatebee/get-log, or null when this item has no row.', 'updatebee' ),
+				),
+				'log_url'           => self::string_property( __( 'URL of the UpdateBee logs screen.', 'updatebee' ) ),
+			),
+			array( 'type', 'id', 'outcome', 'from_version', 'to_version', 'installed_version', 'reason', 'checks', 'log_id', 'log_url' )
+		);
+	}
+
+	/**
+	 * Schema for an automatic update run.
+	 *
+	 * A held updater lock returns the message only, so run_id and items are not required.
+	 *
+	 * @return array<string, mixed> JSON schema.
+	 */
+	private static function auto_update_result_schema(): array {
+		return self::object_schema(
+			array(
+				'message' => self::string_property( __( 'What the ability did.', 'updatebee' ) ),
+				'run_id'  => self::string_property( __( 'Log batch id for this run.', 'updatebee' ) ),
+				'items'   => array(
+					'type'  => 'array',
+					'items' => self::receipt_item_schema(),
+				),
+			),
+			array( 'message' )
 		);
 	}
 

@@ -69,6 +69,10 @@ class ForceUpdateReportTest extends TestCase {
 				'No updates were installed. Plugin auto-updates are off.',
 				Force_Update_Report::message( array() )
 			);
+			self::assertSame(
+				'Automatic updates stopped before the run finished.',
+				Force_Update_Report::message( array(), true )
+			);
 		} finally {
 			Options::flush_cache();
 		}

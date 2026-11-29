@@ -12,9 +12,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+use UpdateBee\Abilities\Receipt;
 use UpdateBee\Functions;
 use UpdateBee\Logs;
 use UpdateBee\Options;
+use UpdateBee\Tables\Table_Logs;
 
 /**
  * Bootstrap update filters and cron fallbacks.
@@ -172,15 +174,36 @@ class Init {
 	 * This can change the site by updating core, plugins, themes, and translations.
 	 * A held WordPress updater lock does not start another run.
 	 *
-	 * @param bool $skip_delay Whether to ignore the plugin and theme update delay.
-	 * @return array{status: string, results: array<string, list<object>>} Run status and WordPress update results.
+	 * @param bool        $skip_delay Whether to ignore the plugin and theme update delay.
+	 * @param string|null $batch_id   Version 4 UUID for this run, or null to generate one.
+	 * @return array{status: string, results: array<string, mixed>, run_id?: string, items?: array<int, mixed>} Run status, updater results, and receipt items.
 	 */
-	public static function run_auto_updates( bool $skip_delay = false ): array {
-		if ( self::auto_updater_lock_is_held() ) {
+	public static function run_auto_updates( bool $skip_delay = false, ?string $batch_id = null ): array {
+		if ( is_string( $batch_id ) && wp_is_uuid( $batch_id, 4 ) ) {
+			$prior = Run_Record::stored( $batch_id );
+			if ( is_array( $prior ) ) {
+				return Run_Record::outcome( $prior, $batch_id );
+			}
+		}
+
+		if ( self::update_in_progress() ) {
 			return array(
 				'status'  => 'running',
 				'results' => array(),
 			);
+		}
+
+		$claimed = null;
+		if ( is_string( $batch_id ) && wp_is_uuid( $batch_id, 4 ) ) {
+			if ( ! Run_Record::claim( $batch_id ) ) {
+				$prior = Run_Record::stored( $batch_id );
+
+				return is_array( $prior ) ? Run_Record::outcome( $prior, $batch_id ) : array(
+					'status'  => 'running',
+					'results' => array(),
+				);
+			}
+			$claimed = $batch_id;
 		}
 
 		if ( $skip_delay ) {
@@ -201,20 +224,123 @@ class Init {
 		// The check above cached auto_updater.lock. create_lock() must read the current
 		// row so it can reclaim an expired lock, and must not delete a newer lock.
 		wp_cache_delete( 'auto_updater.lock', 'options' );
+		$run_id  = '';
+		$started = false;
+		$failed  = null;
 		try {
 			// This calls the function directly, so the wp_maybe_auto_update action never fires.
-			Logs::begin_batch( 'automatic' );
-			wp_maybe_auto_update();
+			$run_id = Logs::begin_batch( 'automatic', $batch_id );
+			if ( null === $claimed ) {
+				if ( ! Run_Record::claim( $run_id ) ) {
+					$started = false;
+				} else {
+					$claimed = $run_id;
+					$started = true;
+				}
+			} else {
+				$started = true;
+			}
+			if ( $started ) {
+				try {
+					wp_maybe_auto_update();
+				} catch ( \Throwable $thrown ) {
+					$failed = $thrown;
+				}
+			}
 		} finally {
 			Logs::end_batch( 'automatic' );
 			remove_filter( 'wp_doing_cron', '__return_true' );
 			remove_action( 'automatic_updates_complete', $capture );
 		}
 
+		if ( ! $started ) {
+			$prior = Run_Record::stored( $run_id );
+
+			return is_array( $prior ) ? Run_Record::outcome( $prior, $run_id ) : array(
+				'status'  => 'running',
+				'results' => array(),
+			);
+		}
+
+		$reported = self::reported_updates( $results );
+		$rows     = Table_Logs::get_logs_by_batch_id( $run_id );
+		$receipt  = Receipt::from_log_rows( $run_id, $rows, ! $reported );
+		$status   = null === $failed ? 'completed' : 'failed';
+		if ( 'failed' === $status ) {
+			$receipt['status'] = 'failed';
+		}
+
+		return self::publish_run( $run_id, $status, $receipt, $results );
+	}
+
+	/**
+	 * Store a finished automatic run and return its outcome.
+	 *
+	 * A failed write does not report completion. The receipt stays on the running
+	 * claim so a replay of this id can save it without installing again.
+	 *
+	 * @param string               $run_id  Run id.
+	 * @param string               $status  completed or failed.
+	 * @param array<string, mixed> $receipt Receipt for that status.
+	 * @param array<string, mixed> $results Updater results, including partial work.
+	 * @return array{status: string, results: array<string, mixed>, run_id?: string, items?: array<int, mixed>} Outcome.
+	 */
+	private static function publish_run( string $run_id, string $status, array $receipt, array $results ): array {
+		$saved = 'failed' === $status
+			? Run_Record::fail( $run_id, $receipt, $results )
+			: Run_Record::complete( $run_id, $receipt, $results );
+		if ( $saved ) {
+			$stored = Run_Record::stored( $run_id );
+
+			return is_array( $stored ) ? Run_Record::outcome( $stored, $run_id ) : array(
+				'status'  => $status,
+				'results' => $results,
+				'run_id'  => $run_id,
+				'items'   => isset( $receipt['items'] ) && is_array( $receipt['items'] ) ? $receipt['items'] : array(),
+			);
+		}
+
+		$stored = Run_Record::stored( $run_id );
+		if ( is_array( $stored ) && in_array( $stored['status'] ?? '', array( 'completed', 'failed' ), true ) ) {
+			return Run_Record::outcome( $stored, $run_id );
+		}
+
+		Run_Record::keep( $run_id, $receipt, $results, $status );
+
+		if ( 'failed' === $status ) {
+			return array(
+				'status'  => 'failed',
+				'results' => $results,
+				'run_id'  => $run_id,
+				'items'   => isset( $receipt['items'] ) && is_array( $receipt['items'] ) ? $receipt['items'] : array(),
+			);
+		}
+
 		return array(
-			'status'  => 'completed',
+			'status'  => 'running',
 			'results' => $results,
+			'run_id'  => $run_id,
+			'items'   => isset( $receipt['items'] ) && is_array( $receipt['items'] ) ? $receipt['items'] : array(),
 		);
+	}
+
+	/**
+	 * Whether the updater reported any update attempt.
+	 *
+	 * An empty list is a pass that installed nothing. A non-empty list happened
+	 * even when this plugin did not write a log row for it.
+	 *
+	 * @param array<string, mixed> $results WordPress automatic update results.
+	 * @return bool True when at least one type has a result.
+	 */
+	private static function reported_updates( array $results ): bool {
+		foreach ( $results as $updates ) {
+			if ( is_array( $updates ) && array() !== $updates ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
@@ -223,10 +349,11 @@ class Init {
 	 * Matches WP_Upgrader::create_lock(): auto_updater.lock stores a Unix timestamp
 	 * and stays valid for one hour. An expired lock is left for WordPress to reclaim.
 	 * That read is cached, so an expired timestamp is dropped before this returns.
+	 * Manual plugin and theme installs check this same lock before they claim a request.
 	 *
 	 * @return bool True when another update run is still in progress.
 	 */
-	private static function auto_updater_lock_is_held(): bool {
+	public static function update_in_progress(): bool {
 		$lock = get_option( 'auto_updater.lock' );
 		if ( ! $lock ) {
 			return false;

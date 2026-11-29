@@ -12,6 +12,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+use UpdateBee\Updates\Update_Plan;
+
 /**
  * Filters auto_update_* when sub-daily or daily weekday rules apply.
  */
@@ -21,10 +23,12 @@ class Days_Schedule {
 	 * Register filters.
 	 */
 	public function run(): void {
-		add_filter( 'auto_update_core', array( $this, 'maybe_auto_update_on_scheduled_days' ), PHP_INT_MAX - 10, 2 );
-		add_filter( 'auto_update_plugin', array( $this, 'maybe_auto_update_on_scheduled_days' ), PHP_INT_MAX - 10, 2 );
-		add_filter( 'auto_update_theme', array( $this, 'maybe_auto_update_on_scheduled_days' ), PHP_INT_MAX - 10, 2 );
-		add_filter( 'auto_update_translation', array( $this, 'maybe_auto_update_on_scheduled_days' ), PHP_INT_MAX - 10, 2 );
+		// After the upgrade-notice exception (PHP_INT_MAX - 6) so a keyword match
+		// can skip the delay and the patch limit, and an excluded weekday still vetoes.
+		add_filter( 'auto_update_core', array( $this, 'maybe_auto_update_on_scheduled_days' ), PHP_INT_MAX - 4, 2 );
+		add_filter( 'auto_update_plugin', array( $this, 'maybe_auto_update_on_scheduled_days' ), PHP_INT_MAX - 4, 2 );
+		add_filter( 'auto_update_theme', array( $this, 'maybe_auto_update_on_scheduled_days' ), PHP_INT_MAX - 4, 2 );
+		add_filter( 'auto_update_translation', array( $this, 'maybe_auto_update_on_scheduled_days' ), PHP_INT_MAX - 4, 2 );
 	}
 
 	/**
@@ -93,14 +97,18 @@ class Days_Schedule {
 		}
 
 		$context = current_filter();
+		if ( 'auto_update_plugin' === $context ) {
+			return ! Update_Plan::weekday_blocks_now( 'plugin' );
+		}
+
+		if ( 'auto_update_theme' === $context ) {
+			return ! Update_Plan::weekday_blocks_now( 'theme' );
+		}
+
 		switch ( $context ) {
 			case 'auto_update_core':
 				$options = Updates_Cron::get_cron_options( Updates_Cron::CONTEXT_CORE );
 				break;
-			case 'auto_update_theme':
-				$options = Updates_Cron::get_cron_options( Updates_Cron::CONTEXT_THEMES );
-				break;
-			case 'auto_update_plugin':
 			case 'auto_update_translation':
 				$options = Updates_Cron::get_cron_options( Updates_Cron::CONTEXT_PLUGINS );
 				break;

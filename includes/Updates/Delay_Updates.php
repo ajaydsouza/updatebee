@@ -51,6 +51,13 @@ class Delay_Updates {
 	private static $skip_delay = false;
 
 	/**
+	 * How many plan reads are suspending first-seen stamp writes.
+	 *
+	 * @var int
+	 */
+	private static $suspend_stamps = 0;
+
+	/**
 	 * Return a class instance.
 	 *
 	 * @return Delay_Updates
@@ -117,6 +124,23 @@ class Delay_Updates {
 	}
 
 	/**
+	 * Read update data without creating first-seen stamps.
+	 *
+	 * The normal update transient path still writes stamps. This only wraps a read.
+	 *
+	 * @param callable $callback Read to run.
+	 * @return mixed Callback result.
+	 */
+	public static function without_stamps( callable $callback ) {
+		++self::$suspend_stamps;
+		try {
+			return $callback();
+		} finally {
+			--self::$suspend_stamps;
+		}
+	}
+
+	/**
 	 * Configured delay in whole days.
 	 *
 	 * @return int Days to wait before auto-updating. Zero means no delay.
@@ -168,8 +192,8 @@ class Delay_Updates {
 			return $update;
 		}
 
-		if ( time() < (int) $plugin_updates[ $plugin_file ]['time'] + ( $delay * DAY_IN_SECONDS ) ) {
-			if ( Upgrade_Notice_Keywords::cuts_the_line( $item ) ) {
+		if ( Update_Plan::delay_window_open( 'plugin', $plugin_file ) ) {
+			if ( Update_Plan::notice_cuts_the_line( $item ) ) {
 				return $update;
 			}
 
@@ -183,8 +207,7 @@ class Delay_Updates {
 			return self::is_site_health_item( $item );
 		}
 
-		unset( $plugin_updates[ $plugin_file ] );
-		$this->save_stamps( self::PLUGIN_OPTION, $plugin_updates );
+		$this->forget_stamp( self::PLUGIN_OPTION, $plugin_file );
 
 		return $update;
 	}
@@ -216,8 +239,8 @@ class Delay_Updates {
 			return $update;
 		}
 
-		if ( time() < (int) $theme_updates[ $theme_slug ]['time'] + ( $delay * DAY_IN_SECONDS ) ) {
-			if ( Upgrade_Notice_Keywords::cuts_the_line( $item ) ) {
+		if ( Update_Plan::delay_window_open( 'theme', $theme_slug ) ) {
+			if ( Update_Plan::notice_cuts_the_line( $item ) ) {
 				return $update;
 			}
 
@@ -231,8 +254,7 @@ class Delay_Updates {
 			return self::is_site_health_item( $item );
 		}
 
-		unset( $theme_updates[ $theme_slug ] );
-		$this->save_stamps( self::THEME_OPTION, $theme_updates );
+		$this->forget_stamp( self::THEME_OPTION, $theme_slug );
 
 		return $update;
 	}
@@ -244,6 +266,10 @@ class Delay_Updates {
 	 * @return mixed Unchanged transient.
 	 */
 	public function maybe_set_delay_for_plugin_updates( $update ) {
+		if ( self::$suspend_stamps > 0 ) {
+			return $update;
+		}
+
 		if ( ! is_object( $update ) || empty( $update->response ) || ! is_array( $update->response ) ) {
 			return $update;
 		}
@@ -280,6 +306,10 @@ class Delay_Updates {
 	 * @return mixed Unchanged transient.
 	 */
 	public function maybe_set_delay_for_theme_updates( $update ) {
+		if ( self::$suspend_stamps > 0 ) {
+			return $update;
+		}
+
 		if ( ! is_object( $update ) || ! isset( $update->response ) || ! is_array( $update->response ) ) {
 			return $update;
 		}
@@ -348,6 +378,9 @@ class Delay_Updates {
 	/**
 	 * Unix time when a delayed item becomes eligible, if that time is still ahead.
 	 *
+	 * A missing stamp is projected from now and is not saved. Zero delay and an
+	 * expired stamp are already eligible.
+	 *
 	 * @param string $type plugin or theme.
 	 * @param string $id   Plugin file or theme stylesheet.
 	 * @return int|null Eligible timestamp, or null when the item is not waiting.
@@ -367,7 +400,7 @@ class Delay_Updates {
 		$option = 'plugin' === $type ? self::PLUGIN_OPTION : self::THEME_OPTION;
 		$stamps = $this->get_stamps( $option );
 		if ( ! isset( $stamps[ $id ]['time'] ) ) {
-			return null;
+			return time() + ( $delay * DAY_IN_SECONDS );
 		}
 
 		$eligible = (int) $stamps[ $id ]['time'] + ( $delay * DAY_IN_SECONDS );
@@ -398,5 +431,24 @@ class Delay_Updates {
 	 */
 	private function save_stamps( string $option_key, array $stamps ): void {
 		update_site_option( $option_key, $stamps );
+	}
+
+	/**
+	 * Remove one stamp from the map currently stored.
+	 *
+	 * A snapshot taken before the decision is not written back, so a stamp
+	 * another request already removed stays removed.
+	 *
+	 * @param string $option_key Site option key.
+	 * @param string $id         Plugin file or theme stylesheet.
+	 */
+	private function forget_stamp( string $option_key, string $id ): void {
+		$stamps = $this->get_stamps( $option_key );
+		if ( ! isset( $stamps[ $id ] ) ) {
+			return;
+		}
+
+		unset( $stamps[ $id ] );
+		$this->save_stamps( $option_key, $stamps );
 	}
 }

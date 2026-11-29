@@ -18,6 +18,7 @@ use UpdateBee\Updates\Delay_Updates;
 use UpdateBee\Updates\Init;
 use UpdateBee\Updates\Upgrade_Notice_Keywords;
 use UpdateBee\Updates\Plugins;
+use UpdateBee\Updates\Update_Plan;
 use UpdateBee\Updates\Themes;
 use UpdateBee\Updates\Translations;
 
@@ -468,6 +469,22 @@ class UpdatesRuntimeTest extends TestCase {
 		$this->assertFalse( $plugins->maybe_auto_update_plugin( false, $item ) );
 		$this->assertCount( 1, $wpdb->insert_calls );
 		$this->assertSame( 'skipped', $wpdb->insert_calls[0][1]['update_status'] );
+
+		$decision = Update_Plan::decide(
+			'plugin',
+			'hello.php',
+			'1.2.3',
+			array(
+				'new_version' => '1.3.0',
+				'has_package' => true,
+			),
+			false,
+			false,
+			null
+		);
+		$this->assertSame( 'skip', $decision['action'] );
+		$this->assertSame( 'patch_held', $decision['reason'] );
+		$this->assertNull( $decision['next_eligible_run'] );
 	}
 
 	/**
@@ -852,17 +869,35 @@ class UpdatesRuntimeTest extends TestCase {
 	 */
 	public function test_run_auto_updates_runs_once_when_lock_is_missing(): void {
 		$filters = array();
+		$updates = 0;
 		$this->stub_force_update_hooks( $filters );
-		MonkeyFunctions\when( 'get_option' )->justReturn( false );
+		unset( $GLOBALS['wpdb'] );
+		$this->stub_run_option_store( false );
+		$deleted = array();
 		MonkeyFunctions\expect( 'delete_option' )->never();
-		MonkeyFunctions\expect( 'wp_cache_delete' )->once()->with( 'auto_updater.lock', 'options' );
-		MonkeyFunctions\expect( 'wp_maybe_auto_update' )->once();
+		MonkeyFunctions\when( 'wp_cache_delete' )->alias(
+			static function ( $key, $group = '' ) use ( &$deleted ) {
+				$deleted[] = array( $key, $group );
+				return true;
+			}
+		);
+		MonkeyFunctions\when( 'wp_maybe_auto_update' )->alias(
+			static function () use ( &$updates ) {
+				++$updates;
+			}
+		);
 
 		$outcome = Init::run_auto_updates();
+		$replay  = Init::run_auto_updates( false, $outcome['run_id'] );
 
 		$this->assertSame( 'completed', $outcome['status'] );
 		$this->assertSame( array(), $outcome['results'] );
+		$this->assertSame( 'no_changes', $outcome['items'][0]['outcome'] );
+		$this->assertSame( $outcome, $replay );
+		$this->assertSame( 1, $updates );
 		$this->assertNotContains( 'updraftplus_boot_backup', $filters );
+		$this->assertContains( array( 'auto_updater.lock', 'options' ), $deleted );
+		$this->assertContains( array( 'updatebee_auto_run_11111111-1111-4111-8111-111111111111', 'options' ), $deleted );
 	}
 
 	/**
@@ -872,12 +907,8 @@ class UpdatesRuntimeTest extends TestCase {
 		$filters = array();
 		$calls   = array();
 		$this->stub_force_update_hooks( $filters );
-		MonkeyFunctions\when( 'get_option' )->alias(
-			static function ( $option ) use ( &$calls ) {
-				$calls[] = 'get_option';
-				return 'auto_updater.lock' === $option ? time() - HOUR_IN_SECONDS - 1 : false;
-			}
-		);
+		unset( $GLOBALS['wpdb'] );
+		$this->stub_run_option_store( time() - HOUR_IN_SECONDS - 1, $calls );
 		MonkeyFunctions\when( 'wp_cache_delete' )->alias(
 			static function ( $key, $group = '' ) use ( &$calls ) {
 				$calls[] = array( $key, $group );
@@ -892,18 +923,39 @@ class UpdatesRuntimeTest extends TestCase {
 		MonkeyFunctions\expect( 'delete_option' )->never();
 
 		$outcome = Init::run_auto_updates();
+		$during  = $calls;
+		$replay  = Init::run_auto_updates( false, $outcome['run_id'] );
 
 		$this->assertSame( 'completed', $outcome['status'] );
 		$this->assertSame( array(), $outcome['results'] );
+		$this->assertSame( $outcome, $replay );
 		$this->assertNotContains( 'updraftplus_boot_backup', $filters );
 		$this->assertSame(
 			array(
 				'get_option',
 				array( 'auto_updater.lock', 'options' ),
 				array( 'auto_updater.lock', 'options' ),
+				array( 'updatebee_manual_run_11111111-1111-4111-8111-111111111111', 'options' ),
+				array( 'notoptions', 'options' ),
+				'get_option',
+				array( 'updatebee_run_owner_11111111-1111-4111-8111-111111111111', 'options' ),
+				array( 'notoptions', 'options' ),
+				array( 'updatebee_run_owner_11111111-1111-4111-8111-111111111111', 'options' ),
+				array( 'notoptions', 'options' ),
+				'get_option',
+				array( 'updatebee_auto_run_11111111-1111-4111-8111-111111111111', 'options' ),
+				array( 'notoptions', 'options' ),
+				array( 'updatebee_auto_run_11111111-1111-4111-8111-111111111111', 'options' ),
+				array( 'notoptions', 'options' ),
+				'get_option',
 				'wp_maybe_auto_update',
+				'get_option',
+				'get_option',
+				array( 'updatebee_auto_run_11111111-1111-4111-8111-111111111111', 'options' ),
+				array( 'notoptions', 'options' ),
+				'get_option',
 			),
-			$calls
+			$during
 		);
 	}
 
@@ -930,12 +982,59 @@ class UpdatesRuntimeTest extends TestCase {
 	}
 
 	/**
+	 * Store run options in memory so a completed claim can be replayed.
+	 *
+	 * @param int|false              $lock  Updater lock timestamp, or false when none is stored.
+	 * @param array<int, mixed>|null $calls Optional call log for get_option.
+	 */
+	private function stub_run_option_store( $lock, ?array &$calls = null ): void {
+		$options = array();
+		MonkeyFunctions\when( 'get_option' )->alias(
+			static function ( $option, $fallback = false ) use ( &$options, $lock, &$calls ) {
+				if ( null !== $calls ) {
+					$calls[] = 'get_option';
+				}
+				if ( 'auto_updater.lock' === $option ) {
+					return $lock;
+				}
+
+				return $options[ $option ] ?? $fallback;
+			}
+		);
+		MonkeyFunctions\when( 'add_option' )->alias(
+			static function ( $option, $value = '' ) use ( &$options ) {
+				if ( array_key_exists( $option, $options ) ) {
+					return false;
+				}
+
+				$options[ $option ] = $value;
+				return true;
+			}
+		);
+		MonkeyFunctions\when( 'update_option' )->alias(
+			static function ( $option, $value ) use ( &$options ) {
+				$options[ $option ] = $value;
+				return true;
+			}
+		);
+	}
+
+	/**
 	 * Stub the hooks a force run registers around wp_maybe_auto_update().
 	 *
 	 * @param array<int, string> $filters Filter hooks added during the run.
 	 */
 	private function stub_force_update_hooks( array &$filters ): void {
 		MonkeyFunctions\when( 'wp_generate_uuid4' )->justReturn( '11111111-1111-4111-8111-111111111111' );
+		MonkeyFunctions\when( 'wp_is_uuid' )->alias(
+			static function ( $uuid ) {
+				return is_string( $uuid ) && 1 === preg_match( '/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/', $uuid );
+			}
+		);
+		MonkeyFunctions\when( 'admin_url' )->justReturn( 'https://example.test/wp-admin/tools.php?page=updatebee' );
+		MonkeyFunctions\when( 'is_multisite' )->justReturn( false );
+		MonkeyFunctions\when( 'add_query_arg' )->returnArg( 2 );
+		MonkeyFunctions\when( 'sanitize_title' )->returnArg( 1 );
 		MonkeyFunctions\when( 'add_filter' )->alias(
 			static function ( $hook ) use ( &$filters ) {
 				$filters[] = $hook;

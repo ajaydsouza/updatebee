@@ -13,6 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 use UpdateBee\Functions;
+use UpdateBee\Updates\Delay_Updates;
 use UpdateBee\Updates\Hide_Blocked_Updates;
 use UpdateBee\Updates\Skip_Version;
 
@@ -292,9 +293,13 @@ class Available_Updates {
 			return null;
 		}
 
-		$updates = Hide_Blocked_Updates::unfiltered(
+		$updates = Delay_Updates::without_stamps(
 			static function () {
-				return get_site_transient( 'update_plugins' );
+				return Hide_Blocked_Updates::unfiltered(
+					static function () {
+						return get_site_transient( 'update_plugins' );
+					}
+				);
 			}
 		);
 
@@ -330,9 +335,13 @@ class Available_Updates {
 			return null;
 		}
 
-		$updates = Hide_Blocked_Updates::unfiltered(
+		$updates = Delay_Updates::without_stamps(
 			static function () {
-				return get_site_transient( 'update_themes' );
+				return Hide_Blocked_Updates::unfiltered(
+					static function () {
+						return get_site_transient( 'update_themes' );
+					}
+				);
 			}
 		);
 
@@ -361,7 +370,7 @@ class Available_Updates {
 	 * @param mixed  $item            Update metadata.
 	 * @param string $current_version Installed version.
 	 * @param string $nonce_action    Nonce action for a manual update.
-	 * @return array{new_version: string, upgrade_notice: string, has_package: bool, nonce: string}|null
+	 * @return array{new_version: string, upgrade_notice: string, has_package: bool, nonce: string, tested?: string}|null
 	 */
 	private static function format_offer( $item, string $current_version, string $nonce_action ): ?array {
 		$new_version = self::offer_new_version( $item );
@@ -369,12 +378,41 @@ class Available_Updates {
 			return null;
 		}
 
-		return array(
+		$offer  = array(
 			'new_version'    => $new_version,
 			'upgrade_notice' => self::offer_upgrade_notice( $item ),
 			'has_package'    => self::offer_has_package( $item ),
 			'nonce'          => wp_create_nonce( $nonce_action ),
 		);
+		$tested = self::offer_tested( $item );
+		if ( null !== $tested ) {
+			$offer['tested'] = $tested;
+		}
+
+		return $offer;
+	}
+
+	/**
+	 * Tested-up-to value from the same offer as the version.
+	 *
+	 * Null when the offer does not include it, so callers can fall back.
+	 *
+	 * @param mixed $item Update metadata.
+	 * @return string|null Tested version, or null when the offer omits it.
+	 */
+	private static function offer_tested( $item ): ?string {
+		$tested = null;
+		if ( is_object( $item ) && isset( $item->tested ) ) {
+			$tested = (string) $item->tested;
+		} elseif ( is_array( $item ) && isset( $item['tested'] ) ) {
+			$tested = (string) $item['tested'];
+		}
+
+		if ( null === $tested ) {
+			return null;
+		}
+
+		return sanitize_text_field( $tested );
 	}
 
 	/**

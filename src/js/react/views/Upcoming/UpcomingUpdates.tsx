@@ -59,6 +59,7 @@ type Readiness =
 	| 'waiting'
 	| 'unscheduled'
 	| 'no_package'
+	| 'untested'
 	| 'eligible';
 
 type RunMoment = {
@@ -237,6 +238,8 @@ const readinessLabel = ( readiness: string ): string => {
 			return __( 'Version controlled', 'updatebee' );
 		case 'no_package':
 			return __( 'No package available', 'updatebee' );
+		case 'untested':
+			return __( 'Untested with this WordPress version', 'updatebee' );
 		default:
 			return __( 'Not scheduled', 'updatebee' );
 	}
@@ -856,6 +859,13 @@ const UpcomingUpdates = () => {
 					{
 						value: 'no_package',
 						label: __( 'No package available', 'updatebee' ),
+					},
+					{
+						value: 'untested',
+						label: __(
+							'Untested with this WordPress version',
+							'updatebee'
+						),
 					},
 				],
 				getValue: ( { item } ) => item.Readiness,

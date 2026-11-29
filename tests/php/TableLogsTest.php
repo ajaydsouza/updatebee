@@ -594,7 +594,8 @@ class TableLogsTest extends TestCase {
 		$method->setAccessible( true );
 		$schema = $method->invoke( null );
 
-		$this->assertSame( '1.2.0', Table_Logs::get_table_version() );
+		$this->assertSame( '1.3.0', Table_Logs::get_table_version() );
+		$this->assertStringContainsString( 'installed_version VARCHAR(255) NULL', $schema );
 		$this->assertIsString( $schema );
 		$this->assertStringContainsString( 'batch_id CHAR(36) NULL', $schema );
 		$this->assertStringContainsString( "\nKEY batch_id (batch_id)", $schema );

@@ -72,11 +72,22 @@ class Automatic_Updater_Override {
 			return $updater->is_disabled();
 		}
 
-		add_filter( 'wp_doing_cron', '__return_true' );
+		add_filter( 'wp_doing_cron', array( self::class, 'filter_doing_cron' ) );
 		try {
 			return $updater->is_disabled();
 		} finally {
-			remove_filter( 'wp_doing_cron', '__return_true' );
+			remove_filter( 'wp_doing_cron', array( self::class, 'filter_doing_cron' ) );
 		}
+	}
+
+	/**
+	 * Report that cron is running for one is_disabled() check.
+	 *
+	 * This callback is separate from the filter Init registers around an automatic run.
+	 *
+	 * @return bool True.
+	 */
+	public static function filter_doing_cron(): bool {
+		return true;
 	}
 }

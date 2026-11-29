@@ -22,6 +22,8 @@ use UpdateBee\Tables\Table_Themes;
 use UpdateBee\Updates\Fatal_Detection;
 use UpdateBee\Updates\Hide_Blocked_Updates;
 use UpdateBee\Updates\Init as Updates_Init;
+use UpdateBee\Updates\Run_Record;
+use UpdateBee\Updates\Update_Plan;
 use UpdateBee\Updates\Version_Controlled;
 
 /**
@@ -336,6 +338,67 @@ class Read {
 	}
 
 	/**
+	 * Receipt for one update run.
+	 *
+	 * The run record decides the status. Log rows alone do not mean the run
+	 * finished: a claim that is still running stays running even when some rows
+	 * exist. The stored receipt is returned only after completion is recorded.
+	 * This does not install updates.
+	 *
+	 * @param mixed $input Input containing run_id.
+	 * @return array<string, mixed>|\WP_Error Receipt, or an error when the run is missing.
+	 */
+	public static function get_update_run( $input = null ) {
+		if ( ! is_array( $input ) ) {
+			return new \WP_Error( 'updatebee_invalid_run', __( 'Update run input must be an object.', 'updatebee' ) );
+		}
+
+		$unknown = array_diff( array_keys( $input ), array( 'run_id' ) );
+		if ( array() !== $unknown ) {
+			return new \WP_Error( 'updatebee_invalid_run', __( 'Update run input contains unknown fields.', 'updatebee' ) );
+		}
+
+		$run_id = isset( $input['run_id'] ) && is_string( $input['run_id'] ) ? $input['run_id'] : '';
+		if ( ! wp_is_uuid( $run_id, 4 ) ) {
+			return new \WP_Error( 'updatebee_invalid_run', __( 'run_id must be a version 4 UUID.', 'updatebee' ) );
+		}
+
+		$manual = Manual_Run::stored_record( $run_id );
+		if ( is_array( $manual ) && 'running' === ( $manual['status'] ?? '' ) ) {
+			return Receipt::running( $run_id );
+		}
+
+		if ( is_array( $manual ) && 'completed' === ( $manual['status'] ?? '' ) ) {
+			$result = $manual['result'] ?? null;
+			if ( is_array( $result ) && isset( $result['run_id'] ) ) {
+				unset( $result['replayed'] );
+				return $result;
+			}
+		}
+
+		$automatic = Run_Record::stored( $run_id );
+		if ( is_array( $automatic ) ) {
+			if ( 'running' === ( $automatic['status'] ?? '' ) ) {
+				return Receipt::running( $run_id );
+			}
+
+			if ( in_array( $automatic['status'] ?? '', array( 'completed', 'failed' ), true ) && is_array( $automatic['receipt'] ?? null ) ) {
+				$receipt           = $automatic['receipt'];
+				$receipt['status'] = 'failed' === ( $automatic['status'] ?? '' ) ? 'failed' : ( $receipt['status'] ?? 'completed' );
+				unset( $receipt['replayed'] );
+				return $receipt;
+			}
+		}
+
+		$rows = Table_Logs::get_logs_by_batch_id( $run_id );
+		if ( array() !== $rows ) {
+			return Receipt::running( $run_id );
+		}
+
+		return new \WP_Error( 'updatebee_run_not_found', __( 'No update run was found for that id.', 'updatebee' ) );
+	}
+
+	/**
 	 * Post-update fatal findings currently held for this request.
 	 *
 	 * @return array<string, mixed> Enabled flag, findings, and any unattributed fatal.
@@ -347,6 +410,20 @@ class Read {
 			'enabled'      => Fatal_Detection::is_enabled(),
 			'findings'     => array_values( $findings ),
 			'unattributed' => Fatal_Detection::get_unattributed(),
+		);
+	}
+
+	/**
+	 * Predicted action for each pending plugin and theme offer.
+	 *
+	 * Reads the same decision the Upcoming screen and the automatic updater use.
+	 * This does not install updates or write logs.
+	 *
+	 * @return array{items: array<int, array<string, mixed>>} Plan rows.
+	 */
+	public static function get_update_plan(): array {
+		return array(
+			'items' => Update_Plan::items(),
 		);
 	}
 

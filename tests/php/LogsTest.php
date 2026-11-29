@@ -814,6 +814,24 @@ class LogsTest extends TestCase {
 	}
 
 	/**
+	 * A supplied version 4 UUID is the batch id. Anything else is generated.
+	 */
+	public function test_begin_batch_keeps_a_supplied_version_four_uuid(): void {
+		$this->stub_batch_uuids(
+			array(
+				'22222222-2222-4222-8222-222222222222',
+			)
+		);
+
+		$supplied = '11111111-1111-4111-8111-111111111111';
+
+		$this->assertSame( $supplied, Logs::begin_batch( 'manual', $supplied ) );
+		Logs::end_batch( 'manual' );
+		$this->assertSame( '22222222-2222-4222-8222-222222222222', Logs::begin_batch( 'automatic', 'not-a-uuid' ) );
+		Logs::end_batch( 'automatic' );
+	}
+
+	/**
 	 * The action that wp_version_check fires during a force run does not close the outer batch.
 	 */
 	public function test_nested_automatic_end_keeps_the_force_update_batch_open(): void {
@@ -1510,6 +1528,23 @@ class LogsTest extends TestCase {
 			array(
 				'Version' => '1.7.3',
 			)
+		);
+		MonkeyFunctions\when( 'wp_get_theme' )->alias(
+			static function () {
+				return new class() {
+					/**
+					 * Theme header value.
+					 *
+					 * @param string $key Header key.
+					 * @return string
+					 */
+					public function get( $key ) {
+						unset( $key );
+
+						return '1.7.3';
+					}
+				};
+			}
 		);
 	}
 
