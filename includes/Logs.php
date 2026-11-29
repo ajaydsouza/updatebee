@@ -601,9 +601,18 @@ class Logs {
 		 * @param string $status          Status of the upgrade.
 		 * @param string $notes           Raw upgrade notes.
 		 */
+		$had_current_filter = array_key_exists( 'wp_current_filter', $GLOBALS );
+		$current_filter     = $had_current_filter ? $GLOBALS['wp_current_filter'] : null;
 		try {
 			do_action( 'updatebee_after_log_insert', $name, $slug, $user_id, $prev_version, $current_version, $update_type, $status, $notes );
 		} catch ( \Throwable $thrown ) {
+			// The current-filter global is public. Hook nesting stays as WordPress left it: those fields are private.
+			if ( $had_current_filter ) {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the public current-filter stack a thrown listener left pushed.
+				$GLOBALS['wp_current_filter'] = $current_filter;
+			} else {
+				unset( $GLOBALS['wp_current_filter'] );
+			}
 			unset( $thrown );
 		}
 

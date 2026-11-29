@@ -1010,7 +1010,12 @@ class AbilitiesTest extends TestCase {
 		MonkeyFunctions\when( 'current_time' )->justReturn( '2026-01-01 00:00:00' );
 		MonkeyFunctions\when( 'get_current_user_id' )->justReturn( 1 );
 
-		ManualRunProbe::$during_upgrade = static function () {
+		$nested                         = null;
+		ManualRunProbe::$during_upgrade = function () use ( &$nested ) {
+			ManualRunProbe::$plugin_version = ManualRunProbe::$plugin_target;
+			$nested                         = Manual_Run::install_plugin(
+				$this->plugin_request( 'hello.php', '2.0', '44444444-4444-4444-8444-444444444444' )
+			);
 			add_action(
 				'updatebee_after_log_insert',
 				static function ( ...$args ) {
@@ -1023,9 +1028,16 @@ class AbilitiesTest extends TestCase {
 
 		$installed = Manual_Run::install_plugin( $this->plugin_request( 'hello.php', '2.0' ) );
 
+		$this->assert_install_error( $nested, 'updatebee_update_in_progress' );
+		$this->assertArrayNotHasKey( 'auto_updater.lock', $this->manual_run_options );
 		$this->assertSame( 'completed', $installed['status'] );
-		$this->assertSame( 'installed', $installed['items'][0]['outcome'] );
-		$this->assertSame( '2.0', $installed['items'][0]['installed_version'] );
+		$this->assertSame( 'hello.php', $installed['items'][0]['id'] );
+		$this->assertSame( 99, $installed['items'][0]['log_id'] );
+		$this->assertSame( 'hello.php', $installed['items'][1]['id'] );
+		$this->assertSame( 41, $installed['items'][1]['log_id'] );
+		$this->assertSame( 'installed', $installed['items'][1]['outcome'] );
+		$this->assertSame( '2.0', $installed['items'][1]['installed_version'] );
+		$this->assertTrue( $installed['items'][1]['checks']['offer_matched'] );
 
 		ManualRunProbe::$plugin_version = '1.0';
 		ManualRunProbe::$during_upgrade = static function () {
@@ -1302,8 +1314,15 @@ class AbilitiesTest extends TestCase {
 			 * @return int Rows inserted.
 			 */
 			public function insert( $table, $data = array(), $format = null ) {
-				unset( $table, $data, $format );
+				unset( $table, $format );
 				$this->insert_id = 99;
+				if ( is_array( $data ) ) {
+					$batch = isset( $data['batch_id'] ) && is_string( $data['batch_id'] ) ? $data['batch_id'] : '';
+					if ( '' !== $batch ) {
+						$data['id']                           = 99;
+						ManualRunProbe::$log_rows[ $batch ][] = $data;
+					}
+				}
 
 				return 1;
 			}

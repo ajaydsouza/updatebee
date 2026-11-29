@@ -38,15 +38,6 @@ class Manual_Run {
 	private const RECORD_RUNNING = 'running';
 
 	/**
-	 * Value of auto_updater.lock written when this request acquired it.
-	 *
-	 * Release deletes the row only when the main site still stores this value.
-	 *
-	 * @var string|null
-	 */
-	private static $updater_lock_value = null;
-
-	/**
 	 * Record status after a finished attempt.
 	 */
 	private const RECORD_COMPLETED = 'completed';
@@ -110,14 +101,17 @@ class Manual_Run {
 			}
 		}
 
-		if ( ! self::acquire_updater_lock() ) {
+		$owned = self::acquire_updater_lock();
+		if ( false === $owned ) {
 			return self::busy();
 		}
 
 		try {
 			return self::install_locked( $type, $id, $version, $request_id, $name, $existing );
 		} finally {
-			self::release_updater_lock();
+			if ( is_string( $owned ) ) {
+				self::release_updater_lock( $owned );
+			}
 		}
 	}
 
@@ -1120,13 +1114,14 @@ class Manual_Run {
 	 * WordPress core's create_lock() inserts auto_updater.lock on the main site.
 	 * Manual installs use that same row so they cannot overlap an automatic pass.
 	 * When the upgrader class is not loaded, the read-only lock check is the fallback.
+	 * The owned value stays on this call. A nested install that is denied the lock
+	 * cannot clear it.
 	 *
-	 * @return bool True when this request holds the lock.
+	 * @return string|false|null Owned lock value, false when the lock is held, or null when no row was written.
 	 */
-	private static function acquire_updater_lock(): bool {
-		self::$updater_lock_value = null;
-		$acquired                 = self::in_main_site_context(
-			static function (): bool {
+	private static function acquire_updater_lock(): string|false|null {
+		$acquired = self::in_main_site_context(
+			static function (): string|false|null {
 				if ( ! class_exists( '\WP_Upgrader' ) ) {
 					$file = ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
 					if ( is_readable( $file ) ) {
@@ -1148,37 +1143,57 @@ class Manual_Run {
 						return false;
 					}
 
-					self::$updater_lock_value = (string) $stored;
-
-					return true;
+					return (string) $stored;
 				}
 
-				return ! Updates_Init::update_in_progress();
+				if ( Updates_Init::update_in_progress() ) {
+					return false;
+				}
+
+				return null;
 			}
 		);
 
-		if ( true !== $acquired ) {
-			self::$updater_lock_value = null;
-			return false;
+		if ( is_string( $acquired ) || false === $acquired || null === $acquired ) {
+			return $acquired;
 		}
 
-		return true;
+		return false;
 	}
 
 	/**
 	 * Release the updater lock when this request still owns the stored value.
 	 *
-	 * An expired lock may already belong to a later run. That value is left in place.
+	 * The delete matches the option name and this request's value together, so a
+	 * replacement lock is kept when the options cache is stale. An expired lock
+	 * may already belong to a later run. That value is left in place.
+	 *
+	 * @param string $owned Lock value returned by the acquisition for this request.
 	 */
-	private static function release_updater_lock(): void {
-		$owned                    = self::$updater_lock_value;
-		self::$updater_lock_value = null;
-		if ( ! is_string( $owned ) || '' === $owned ) {
+	private static function release_updater_lock( string $owned ): void {
+		if ( '' === $owned ) {
 			return;
 		}
 
 		self::in_main_site_context(
 			static function () use ( $owned ): void {
+				global $wpdb;
+
+				if ( $wpdb instanceof \wpdb && '' !== $wpdb->options ) {
+					$table = \esc_sql( $wpdb->options );
+					// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is escaped. The value match is the conditional delete.
+					$wpdb->query(
+						$wpdb->prepare(
+							"DELETE FROM `{$table}` WHERE option_name = %s AND option_value = %s",
+							'auto_updater.lock',
+							$owned
+						)
+					);
+					// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+					Run_Record::forget_cached_option( 'auto_updater.lock' );
+					return;
+				}
+
 				$current = get_option( 'auto_updater.lock' );
 				if ( ! is_scalar( $current ) || (string) $current !== $owned ) {
 					return;
