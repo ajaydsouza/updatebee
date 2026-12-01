@@ -15,9 +15,9 @@ Run the checks that apply to this change.
 - [ ] `composer test`
 - [ ] `composer phpcs`
 - [ ] `composer phpstan`
-- [ ] `npm run test:js`
-- [ ] `npm run lint:js`
-- [ ] `npm run build` when admin scripts or styles change
+- [ ] `pnpm run test:js`
+- [ ] `pnpm run lint:js`
+- [ ] `pnpm run build` when admin scripts or styles change
 
 Use `composer phpcbf` to fix PHP coding standard violations before `composer phpcs`.
 
