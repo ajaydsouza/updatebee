@@ -12,6 +12,7 @@ import { __ } from '@wordpress/i18n';
 import { Card, Stack } from '@wordpress/ui';
 import sendCommand from '../../../utils/SendCommand';
 import { DATAVIEWS_STORAGE_KEYS } from '../../../utils/dataviews-view-storage';
+import ConfirmDialog from '../../components/ConfirmDialog';
 import Loader from '../../components/Loader';
 import usePersistedDataView from '../../hooks/usePersistedDataView';
 import type { SnackbarState, SnackbarType } from '../Tools/ToolsFooter';
@@ -116,6 +117,9 @@ const CronEventsMain = ( props: CronEventsMainProps ) => {
 	const [ isLoading, setIsLoading ] = useState( true );
 	const [ events, setEvents ] = useState< CronEventRow[] >( [] );
 	const [ isBusy, setIsBusy ] = useState( false );
+	const [ eventToDelete, setEventToDelete ] = useState< CronEventRow | null >(
+		null
+	);
 	const { view, onChangeView, onReset } = usePersistedDataView(
 		DATAVIEWS_STORAGE_KEYS.cronEvents,
 		defaultView,
@@ -181,52 +185,47 @@ const CronEventsMain = ( props: CronEventsMainProps ) => {
 	);
 
 	const handleDelete = useCallback(
-		async ( item: CronEventRow ) => {
-			if ( isBusy ) {
-				return;
-			}
-
-			// Deleting a cron event is destructive, so the admin confirms first.
-			// eslint-disable-next-line no-alert
-			const confirmed = window.confirm(
-				__(
-					'Delete this cron event? This cannot be undone.',
-					'updatebee'
-				)
-			);
-			if ( ! confirmed ) {
-				return;
-			}
-
-			setIsBusy( true );
-			try {
-				const response = await sendCommand<
-					CronEventsListPayload & {
-						message?: string;
-					}
-				>( 'updatebee_delete_cron_event', {
-					nonce: updatebeeCron.eventsNonce,
-					hook: item.hook,
-					sig: item.sig,
-					timestamp: item.timestamp,
-				} );
-				setEvents( response.data.data.events ?? [] );
-				onNotify(
-					response.data.data.message ??
-						__( 'Cron event deleted.', 'updatebee' ),
-					'success'
-				);
-			} catch {
-				onNotify(
-					__( 'Could not delete cron event.', 'updatebee' ),
-					'error'
-				);
-			} finally {
-				setIsBusy( false );
+		( item: CronEventRow ) => {
+			if ( ! isBusy ) {
+				setEventToDelete( item );
 			}
 		},
-		[ isBusy, onNotify ]
+		[ isBusy ]
 	);
+
+	const confirmDelete = useCallback( async () => {
+		const item = eventToDelete;
+		setEventToDelete( null );
+		if ( isBusy || ! item ) {
+			return;
+		}
+		setIsBusy( true );
+		try {
+			const response = await sendCommand<
+				CronEventsListPayload & {
+					message?: string;
+				}
+			>( 'updatebee_delete_cron_event', {
+				nonce: updatebeeCron.eventsNonce,
+				hook: item.hook,
+				sig: item.sig,
+				timestamp: item.timestamp,
+			} );
+			setEvents( response.data.data.events ?? [] );
+			onNotify(
+				response.data.data.message ??
+					__( 'Cron event deleted.', 'updatebee' ),
+				'success'
+			);
+		} catch {
+			onNotify(
+				__( 'Could not delete cron event.', 'updatebee' ),
+				'error'
+			);
+		} finally {
+			setIsBusy( false );
+		}
+	}, [ eventToDelete, isBusy, onNotify ] );
 
 	const actions = useMemo(
 		() =>
@@ -284,6 +283,15 @@ const CronEventsMain = ( props: CronEventsMainProps ) => {
 
 	return (
 		<div className="updatebee-cron-events-tab">
+			<ConfirmDialog
+				isOpen={ null !== eventToDelete }
+				title={ __( 'Delete this cron event?', 'updatebee' ) }
+				message={ __( 'This cannot be undone.', 'updatebee' ) }
+				confirmLabel={ __( 'Delete event', 'updatebee' ) }
+				isDestructive={ true }
+				onCancel={ () => setEventToDelete( null ) }
+				onConfirm={ () => void confirmDelete() }
+			/>
 			<Card.Root className="updatebee-cron-card">
 				<Card.Header>
 					<Card.Title>

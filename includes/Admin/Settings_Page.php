@@ -373,6 +373,7 @@ class Settings_Page {
 		}
 	}
 
+	/** Save the automatic updater override. */
 	public static function save_automatic_updater_override(): void {
 		if ( ! Functions::can_access_options() ) {
 			wp_die( esc_html__( 'You are not allowed to change this setting.', 'updatebee' ), '', array( 'response' => 403 ) );
@@ -405,6 +406,7 @@ class Settings_Page {
 		exit;
 	}
 
+	/** Display the automatic updater override setting. */
 	private static function show_automatic_updater_override(): void {
 		if ( ! Automatic_Updater_Override::is_constant_active() ) {
 			return;

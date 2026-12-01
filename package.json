@@ -1,6 +1,6 @@
 {
 	"name": "updatebee",
-	"version": "1.4.0",
+	"version": "1.4.1",
 	"description": "Take complete control over your automatic WordPress updates.",
 	"author": "MediaRon LLC",
 	"license": "GPL-3.0-or-later",
@@ -10,7 +10,7 @@
 		"i18n": "grunt i18n",
 		"release": "grunt release",
 		"compress": "grunt compress",
-		"build": "wp-scripts build && npm run assets:guard && npm run composer:guard",
+		"build": "wp-scripts build && npm run assets:guard",
 		"start": "wp-scripts start",
 		"lint:js": "wp-scripts lint-js src/js",
 		"lint:css": "wp-scripts lint-style src/scss",
@@ -18,6 +18,20 @@
 		"typecheck": "tsc --noEmit"
 	},
 	"prettier": "@wordpress/prettier-config",
+	"overrides": {
+		"grunt-contrib-compress": {
+			"adm-zip": "^0.6.1"
+		},
+		"@wordpress/scripts": {
+			"markdownlint-cli": "^0.50.1"
+		},
+		"copy-webpack-plugin": {
+			"serialize-javascript": "^7.1.4"
+		},
+		"micromark-extension-math": {
+			"katex": "^0.18.2"
+		}
+	},
 	"devDependencies": {
 		"@mediaron/react-spinners": "^0.1.4",
 		"@types/jest": "^29.5.14",
@@ -25,6 +39,7 @@
 		"@types/react": "^19.3.0",
 		"@types/react-dom": "^19.3.0",
 		"@wordpress/scripts": "^37.1.0",
+		"@wordpress/stylelint-config": "^27.2.0",
 		"@wordpress/url": "^4.56.0",
 		"eslint": "^10.15.0",
 		"jsdom": "^26.1.0",
@@ -38,7 +53,7 @@
 		"@wordpress/element": "^8.7.0",
 		"@wordpress/i18n": "^6.12.0",
 		"@wordpress/icons": "^16.0.0",
-		"@wordpress/theme": "^2.1.0",
+		"@wordpress/theme": "^4.0.0",
 		"@wordpress/ui": "^0.22.0",
 		"axios": "^1.12.2",
 		"clsx": "^2.1.1",

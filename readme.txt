@@ -144,4 +144,8 @@ If you need a plugin lighter than EUM or UpdateBee, <a href="https://wordpress.o
 
 == Changelog ==
 
+= 1.4.1 =
+
+* Improved confirmation dialogs for settings and cron events.
+
 Please view the Changelog at: https://updatebee.com/changelog/

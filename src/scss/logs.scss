@@ -2,9 +2,10 @@
  * Logs DataViews screen styles.
  */
 
-@import '../../node_modules/@wordpress/dataviews/build-style/style.css';
+@import "../../node_modules/@wordpress/dataviews/build-style/style.css";
 
 .updatebee-logs-main {
+
 	/* Keep the last table rows clear of the sticky DataViews footer. */
 	padding-bottom: 96px;
 }
@@ -84,7 +85,7 @@
 
 .updatebee-log-detail--notes {
 	white-space: pre-wrap;
-	word-break: break-word;
+	overflow-wrap: anywhere;
 }
 
 .updatebee-log-detail--stacktrace {
@@ -92,7 +93,7 @@
 	font-size: 12px;
 	line-height: 1.5;
 	white-space: pre-wrap;
-	word-break: break-word;
+	overflow-wrap: anywhere;
 }
 
 .updatebee-log-detail-loading,
@@ -169,6 +170,7 @@
 	flex-direction: column;
 	align-items: flex-start;
 	width: 100%;
+
 	/* Restore DataViews container queries after the footer is portaled out. */
 	container: dataviews-wrapper / inline-size;
 
@@ -194,5 +196,5 @@
 button.components-item svg,
 button.components-item svg path {
 	fill: transparent !important;
-	color: currentColor;
+	color: currentcolor;
 }

@@ -65,7 +65,6 @@ class UpdatesRuntimeTest extends TestCase {
 		}
 
 		$property = $reflection->getProperty( 'instance' );
-		$property->setAccessible( true );
 		$property->setValue( null, null );
 	}
 

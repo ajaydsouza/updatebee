@@ -26,7 +26,6 @@ class CommandPaletteTest extends TestCase {
 		Options::flush_cache();
 		$reflection = new ReflectionClass( Delay_Updates::class );
 		$property   = $reflection->getProperty( 'instance' );
-		$property->setAccessible( true );
 		$property->setValue( null, null );
 		parent::tearDown();
 	}

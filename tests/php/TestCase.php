@@ -33,6 +33,9 @@ abstract class TestCase extends PHPUnitTestCase {
 				return is_array( $value ) || is_object( $value ) ? serialize( $value ) : $value;
 			}
 		);
+		// Patchwork keeps a function defined once any test stubs it, so later tests need a default.
+		MonkeyFunctions\when( 'get_theme_root' )->justReturn( defined( 'WP_CONTENT_DIR' ) ? WP_CONTENT_DIR . '/themes' : '' );
+		MonkeyFunctions\when( 'wp_get_theme' )->justReturn( null );
 	}
 
 	/**

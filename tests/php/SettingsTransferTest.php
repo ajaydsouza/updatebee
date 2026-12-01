@@ -247,10 +247,9 @@ class SettingsTransferTest extends TestCase {
 	/**
 	 * Malformed documents are rejected and do not write settings.
 	 *
-	 * @dataProvider rejected_document_provider
-	 *
 	 * @param string $raw JSON or other file body.
 	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'rejected_document_provider' )]
 	public function test_import_rejects_malformed_documents_without_writing( string $raw ): void {
 		$wrote = false;
 		MonkeyFunctions\when( 'update_site_option' )->alias(

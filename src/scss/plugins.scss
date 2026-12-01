@@ -3,11 +3,13 @@
  */
 
 .updatebee-plugins-main {
+
 	/* Keep the last plugin card clear of the sticky bulk bar. */
 	padding-bottom: 96px;
 }
 
 .updatebee-plugin-list-wrapper {
+
 	.updatebee-plugin-item {
 		display: grid;
 		position: relative;
@@ -28,8 +30,8 @@
 	.updatebee-plugin-icon {
 		width: 64px;
 		height: 64px;
-		color: currentColor;
-		fill: currentColor;
+		color: currentcolor;
+		fill: currentcolor;
 	}
 
 	.updatebee-plugin-title {
@@ -46,6 +48,7 @@
 	}
 
 	.updatebee-plugin-column .form-table {
+
 		td {
 			padding: 0;
 		}
@@ -61,8 +64,7 @@
 	}
 
 	.updatebee-plugin-column-separator {
-		background: var(--wpds-color-background-interactive-brand-weak-active,
-				#f0f0f1);
+		background: var(--wpds-color-background-interactive-brand-weak-active, #f0f0f1);
 	}
 
 	.updatebee-asset-update {

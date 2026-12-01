@@ -36,7 +36,6 @@ class FluentLicensingRequestTest extends TestCase {
 		$client = new FluentLicensing();
 		$config = new ReflectionClass( FluentLicensing::class );
 		$stored = $config->getProperty( 'config' );
-		$stored->setAccessible( true );
 		$stored->setValue(
 			$client,
 			array(
@@ -47,7 +46,6 @@ class FluentLicensingRequestTest extends TestCase {
 		);
 
 		$method = $config->getMethod( 'apiRequest' );
-		$method->setAccessible( true );
 
 		return $method->invoke( $client, 'activate_license', $payload );
 	}

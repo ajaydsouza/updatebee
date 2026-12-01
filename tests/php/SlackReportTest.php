@@ -165,7 +165,6 @@ class SlackReportTest extends TestCase {
 	 */
 	private function set_current_updates( array $updates ): void {
 		$property = ( new ReflectionClass( Logs::class ) )->getProperty( 'current_updates' );
-		$property->setAccessible( true );
 		$property->setValue( null, $updates );
 	}
 
@@ -177,7 +176,6 @@ class SlackReportTest extends TestCase {
 	 */
 	private function set_auto_update( Logs $logs, bool $auto ): void {
 		$property = ( new ReflectionClass( Logs::class ) )->getProperty( 'is_auto_update' );
-		$property->setAccessible( true );
 		$property->setValue( $logs, $auto );
 	}
 

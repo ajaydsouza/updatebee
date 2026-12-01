@@ -33,11 +33,9 @@ class WpCronStatusTest extends TestCase {
 		$reflection = new ReflectionClass( Wp_Cron_Status::class );
 
 		$was_defined = $reflection->getProperty( 'constant_defined' );
-		$was_defined->setAccessible( true );
 		$was_defined->setValue( null, $defined );
 
 		$constant_value = $reflection->getProperty( 'constant_value' );
-		$constant_value->setAccessible( true );
 		$constant_value->setValue( null, $value );
 	}
 

@@ -517,7 +517,6 @@ class AvailableUpdatesEmailTest extends TestCase {
 
 		$report = new Email_Updates_Available();
 		$method = new ReflectionMethod( Email_Updates_Available::class, 'deliver_report' );
-		$method->setAccessible( true );
 		$result = $method->invoke(
 			$report,
 			array(
@@ -1006,11 +1005,9 @@ class AvailableUpdatesEmailTest extends TestCase {
 		$reflection = new ReflectionClass( Hide_Blocked_Updates::class );
 
 		$instance = $reflection->getProperty( 'instance' );
-		$instance->setAccessible( true );
 		$instance->setValue( null, null );
 
 		$suspended = $reflection->getProperty( 'suspended' );
-		$suspended->setAccessible( true );
 		$suspended->setValue( null, false );
 	}
 

@@ -1,7 +1,6 @@
-@use '@wordpress/theme/design-tokens.css';
-@use '@mediaron/react-spinners/spinner.css';
-@use 'floating-notice';
-
+@use "@wordpress/theme/design-tokens.css";
+@use "@mediaron/react-spinners/spinner.css";
+@use "floating-notice";
 @layer wp-ui, updatebee;
 
 :root {
@@ -20,8 +19,8 @@ body {
 	}
 
 	.updatebee-settings-header-wrapper {
-		background-color: var(--wpds-color-background-interactive-neutral, #FFFFFF);
-		border-bottom: 1px solid var(--wpds-color-background-interactive-brand-weak-active, #E0E0E0);
+		background-color: var(--wpds-color-background-interactive-neutral, #fff);
+		border-bottom: 1px solid var(--wpds-color-background-interactive-brand-weak-active, #e0e0e0);
 		margin-bottom: var(--wpds-dimension-size-md, 2rem);
 	}
 
@@ -106,8 +105,8 @@ body {
 
 	.updatebee-icon {
 		display: inline-block;
-		fill: currentColor;
-		color: currentColor;
+		fill: currentcolor;
+		color: currentcolor;
 	}
 
 	.updatebee-icon-tab {
@@ -171,8 +170,8 @@ body {
 	position: relative;
 	z-index: 2;
 
-	&:after {
-		content: '';
+	&::after {
+		content: "";
 		display: block;
 		width: 1px;
 		height: 100%;
@@ -209,6 +208,7 @@ body {
 }
 
 @media screen and (max-width: 782px) {
+
 	.updatebee-settings-tabs {
 		box-sizing: border-box;
 		padding-right: 1rem;
@@ -243,6 +243,7 @@ body {
 }
 
 @media screen and (max-width: 480px) {
+
 	.updatebee-settings-tabs .nav-tab-wrapper {
 		flex-basis: 3.75rem;
 		width: 3.75rem;
@@ -280,7 +281,7 @@ body {
 .updatebee-settings-tabs .nav-tab-wrapper .nav-tab-active:hover,
 .updatebee-settings-tabs .nav-tab-wrapper .nav-tab-active:focus,
 .updatebee-settings-tabs .nav-tab-wrapper .nav-tab-active:focus:active {
-	background: var(--wpds-color-background-interactive-neutral, #FFFFFF);
+	background: var(--wpds-color-background-interactive-neutral, #fff);
 	border-color: var(--wpds-color-background-interactive-neutral-strong-active);
 	color: var(--wpds-color-background-interactive-neutral-strong-active);
 	transition: background-color 0.4s ease-in-out;
@@ -331,8 +332,11 @@ body {
 	}
 }
 
-/* Pin the footer slot to the viewport when it hosts the bulk or DataViews bar. */
-#updatebee-admin-container-slot:has(.updatebee-bulk-actions-container, .dataviews-footer) {
+/* Pin the footer slot when it hosts the bulk or DataViews bar. */
+#updatebee-admin-container-slot:has(
+	.updatebee-bulk-actions-container,
+	.dataviews-footer
+) {
 	bottom: 0;
 	left: 160px;
 	position: fixed;
@@ -346,6 +350,7 @@ body {
 }
 
 @media screen and (max-width: 960px) {
+
 	.auto-fold #updatebee-admin-container-slot:has(.updatebee-bulk-actions-container, .dataviews-footer) {
 		left: 36px;
 	}
@@ -380,7 +385,6 @@ body {
 .updatebee-admin__tabs--content-actions {
 	display: flex;
 	justify-content: space-between;
-	padding: 0;
 	gap: 16px;
 	max-width: calc(69.5rem - 70px);
 	margin: 0 auto;
@@ -426,6 +430,7 @@ h3.updatebee-panel-heading {
 }
 
 .updatebee-dashboard-automatic-updates {
+
 	h4 {
 		font-weight: 700;
 		letter-spacing: 0.08em;
@@ -467,6 +472,7 @@ h3.updatebee-panel-heading {
 }
 
 .updatebee-link-row {
+
 	ul {
 		display: flex;
 		list-style: none;
@@ -475,14 +481,15 @@ h3.updatebee-panel-heading {
 	}
 
 	li {
+
 		&::after {
-			content: '|';
+			content: "|";
 			margin-left: 5px;
 			margin-right: 5px;
 		}
 
 		&:last-child::after {
-			content: '';
+			content: "";
 			margin: 0;
 		}
 	}

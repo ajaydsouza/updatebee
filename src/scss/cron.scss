@@ -2,7 +2,8 @@
  * Cron tab layout.
  */
 
-@import '../../node_modules/@wordpress/dataviews/build-style/style.css';
+@use "confirm-dialog";
+@import "../../node_modules/@wordpress/dataviews/build-style/style.css";
 
 .updatebee-cron-main {
 	display: flex;
@@ -24,6 +25,7 @@
 }
 
 .updatebee-cron-events-tab {
+
 	/* Keep the last table rows clear of the sticky DataViews footer. */
 	padding-bottom: 96px;
 }
@@ -39,7 +41,6 @@
 	align-items: flex-start;
 	width: 100%;
 	container: dataviews-wrapper / inline-size;
-
 
 	.dataviews-footer {
 		box-sizing: border-box;
@@ -104,6 +105,7 @@
 	}
 
 	.components-panel__body-title {
+
 		.components-button {
 			font-weight: 600;
 		}
@@ -156,8 +158,15 @@
 	margin: 0;
 	padding: 12px 14px;
 	overflow-x: auto;
-	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
-		"Liberation Mono", "Courier New", monospace;
+	font-family:
+		ui-monospace,
+		SFMono-Regular,
+		Menlo,
+		Monaco,
+		Consolas,
+		"Liberation Mono",
+		"Courier New",
+		monospace;
 	font-size: 12px;
 	line-height: 1.5;
 	color: #1e1e1e;

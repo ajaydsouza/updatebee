@@ -362,7 +362,6 @@ class VersionControlledTest extends TestCase {
 	private function reset_plugins_singleton(): void {
 		$reflection = new ReflectionClass( Plugins::class );
 		$property   = $reflection->getProperty( 'instance' );
-		$property->setAccessible( true );
 		$property->setValue( null, null );
 	}
 }

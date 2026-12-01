@@ -41,7 +41,6 @@ class UpgradeNoticeKeywordsTest extends TestCase {
 	private function reset_skip_singleton(): void {
 		$reflection = new ReflectionClass( Skip_Version::class );
 		$property   = $reflection->getProperty( 'instance' );
-		$property->setAccessible( true );
 		$property->setValue( null, null );
 	}
 
@@ -51,7 +50,6 @@ class UpgradeNoticeKeywordsTest extends TestCase {
 	private function reset_keywords_singleton(): void {
 		$reflection = new ReflectionClass( Upgrade_Notice_Keywords::class );
 		$property   = $reflection->getProperty( 'instance' );
-		$property->setAccessible( true );
 		$property->setValue( null, null );
 	}
 

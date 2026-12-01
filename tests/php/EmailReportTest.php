@@ -29,7 +29,6 @@ class EmailReportTest extends TestCase {
 	private function filter_updates( string $class_name, array $updates, array $options ): array {
 		$reflection = new ReflectionClass( $class_name );
 		$method     = $reflection->getMethod( 'filter_updates_for_report' );
-		$method->setAccessible( true );
 
 		return $method->invoke( null, $updates, $options );
 	}

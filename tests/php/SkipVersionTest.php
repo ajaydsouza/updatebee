@@ -119,7 +119,6 @@ class SkipVersionTest extends TestCase {
 	private function reset_skip_singleton(): void {
 		$reflection = new ReflectionClass( Skip_Version::class );
 		$instance   = $reflection->getProperty( 'instance' );
-		$instance->setAccessible( true );
 		$instance->setValue( null, null );
 	}
 

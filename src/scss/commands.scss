@@ -4,8 +4,8 @@
  * The modal is portaled to the document body, so its rules are not nested
  * under the mount node.
  */
-@use '@mediaron/react-spinners/spinner.css';
-@use 'floating-notice';
+@use "@mediaron/react-spinners/spinner.css";
+@use "floating-notice";
 
 .updatebee-command-progress-overlay {
 	z-index: 1000000;
@@ -64,6 +64,7 @@
 }
 
 @media (min-width: 600px) {
+
 	.components-modal__frame.updatebee-command-progress-modal.has-size-small {
 		width: 20rem;
 		min-width: 0;

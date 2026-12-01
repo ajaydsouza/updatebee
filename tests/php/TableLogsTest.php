@@ -591,7 +591,6 @@ class TableLogsTest extends TestCase {
 		$this->set_mock_wpdb( $wpdb );
 
 		$method = new \ReflectionMethod( Table_Logs::class, 'get_table_schema' );
-		$method->setAccessible( true );
 		$schema = $method->invoke( null );
 
 		$this->assertSame( '1.3.0', Table_Logs::get_table_version() );

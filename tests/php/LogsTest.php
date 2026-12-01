@@ -593,7 +593,6 @@ class LogsTest extends TestCase {
 		$logs       = new Logs();
 		$reflection = new \ReflectionClass( $logs );
 		$messages   = $reflection->getProperty( 'log_messages' );
-		$messages->setAccessible( true );
 		$messages->setValue(
 			$logs,
 			array(
@@ -661,11 +660,9 @@ class LogsTest extends TestCase {
 		$logs       = new Logs();
 		$reflection = new \ReflectionClass( $logs );
 		$auto_flag  = $reflection->getProperty( 'is_auto_update' );
-		$auto_flag->setAccessible( true );
 		$auto_flag->setValue( $logs, true );
 
 		$messages = $reflection->getProperty( 'log_messages' );
-		$messages->setAccessible( true );
 		$messages->setValue(
 			$logs,
 			array(
@@ -899,7 +896,6 @@ class LogsTest extends TestCase {
 		$logs       = new Logs();
 		$reflection = new ReflectionClass( $logs );
 		$messages   = $reflection->getProperty( 'log_messages' );
-		$messages->setAccessible( true );
 		$messages->setValue(
 			$logs,
 			array(
@@ -1275,7 +1271,6 @@ class LogsTest extends TestCase {
 		}
 
 		$property = ( new ReflectionClass( Fatal_Detection::class ) )->getProperty( 'findings' );
-		$property->setAccessible( true );
 		$property->setValue(
 			null,
 			array(

@@ -36,7 +36,6 @@ class PluginUpdaterRequestTest extends TestCase {
 		$updater = ( new ReflectionClass( PluginUpdater::class ) )->newInstanceWithoutConstructor();
 		$config  = new ReflectionClass( PluginUpdater::class );
 		$stored  = $config->getProperty( 'config' );
-		$stored->setAccessible( true );
 		$stored->setValue(
 			$updater,
 			array(
@@ -51,7 +50,6 @@ class PluginUpdaterRequestTest extends TestCase {
 		);
 
 		$method = $config->getMethod( 'getRemoteVersionInfo' );
-		$method->setAccessible( true );
 
 		return $method->invoke( $updater );
 	}

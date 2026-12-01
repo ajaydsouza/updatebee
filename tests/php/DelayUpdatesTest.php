@@ -53,11 +53,9 @@ class DelayUpdatesTest extends TestCase {
 	private function reset_delay_singleton(): void {
 		$reflection = new ReflectionClass( Delay_Updates::class );
 		$property   = $reflection->getProperty( 'instance' );
-		$property->setAccessible( true );
 		$property->setValue( null, null );
 
 		$skip = $reflection->getProperty( 'skip_delay' );
-		$skip->setAccessible( true );
 		$skip->setValue( null, false );
 	}
 

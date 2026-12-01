@@ -364,11 +364,9 @@ class HideBlockedUpdatesTest extends TestCase {
 		$reflection = new ReflectionClass( Hide_Blocked_Updates::class );
 
 		$instance = $reflection->getProperty( 'instance' );
-		$instance->setAccessible( true );
 		$instance->setValue( null, null );
 
 		$suspended = $reflection->getProperty( 'suspended' );
-		$suspended->setAccessible( true );
 		$suspended->setValue( null, false );
 	}
 }

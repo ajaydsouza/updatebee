@@ -2,6 +2,8 @@
  * Settings tab layout.
  */
 
+@use "confirm-dialog";
+
 .updatebee-dashboard-main {
 	display: flex;
 	flex-direction: column;

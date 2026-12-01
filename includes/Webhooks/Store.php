@@ -596,7 +596,7 @@ class Store {
 	/**
 	 * Scalar text that keeps percent-encoding.
 	 *
-	 * sanitize_text_field() deletes %XX sequences. Webhook URLs and header
+	 * The sanitize_text_field() function deletes %XX sequences. Webhook URLs and header
 	 * values need those characters. Line breaks are still removed.
 	 *
 	 * @param mixed $value Raw value.

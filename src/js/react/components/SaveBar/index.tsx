@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { Button } from '@wordpress/components';
 import { __ } from '@wordpress/i18n';
+import ConfirmDialog from '../ConfirmDialog';
 
 interface SaveBarProps {
 	onDiscardChanges: () => void;
@@ -25,6 +26,9 @@ const SaveBar = ( props: SaveBarProps ) => {
 	} = props;
 
 	const saveBarRef = useRef< HTMLDivElement >( null );
+	const [ pendingAction, setPendingAction ] = useState<
+		'discard' | 'reset' | null
+	>( null );
 
 	useEffect( () => {
 		const saveBar = saveBarRef.current;
@@ -44,19 +48,20 @@ const SaveBar = ( props: SaveBarProps ) => {
 
 	const handleDiscard = ( event: MouseEvent< HTMLButtonElement > ) => {
 		event.preventDefault();
-		// eslint-disable-next-line no-alert
-		if ( window.confirm( __( 'Discard unsaved changes?', 'updatebee' ) ) ) {
-			onDiscardChanges();
-		}
+		setPendingAction( 'discard' );
 	};
 
 	const handleReset = ( event: MouseEvent< HTMLButtonElement > ) => {
 		event.preventDefault();
-		// eslint-disable-next-line no-alert
-		const shouldReset = window.confirm(
-			__( 'Reset all settings to defaults?', 'updatebee' )
-		);
-		if ( shouldReset ) {
+		setPendingAction( 'reset' );
+	};
+
+	const handleConfirm = () => {
+		const action = pendingAction;
+		setPendingAction( null );
+		if ( 'discard' === action ) {
+			onDiscardChanges();
+		} else if ( 'reset' === action ) {
 			onReset();
 		}
 	};
@@ -114,6 +119,30 @@ const SaveBar = ( props: SaveBarProps ) => {
 					/>
 				</div>
 			</div>
+			<ConfirmDialog
+				isOpen={ null !== pendingAction }
+				title={
+					'reset' === pendingAction
+						? __( 'Reset all settings?', 'updatebee' )
+						: __( 'Discard unsaved changes?', 'updatebee' )
+				}
+				message={
+					'reset' === pendingAction
+						? __(
+								'This restores all settings to their defaults.',
+								'updatebee'
+							)
+						: __( 'Unsaved changes will be lost.', 'updatebee' )
+				}
+				confirmLabel={
+					'reset' === pendingAction
+						? __( 'Reset settings', 'updatebee' )
+						: __( 'Discard changes', 'updatebee' )
+				}
+				isDestructive={ 'reset' === pendingAction }
+				onCancel={ () => setPendingAction( null ) }
+				onConfirm={ handleConfirm }
+			/>
 		</div>
 	);
 };
