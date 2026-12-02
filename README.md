@@ -13,6 +13,7 @@ Take complete control over your automatic WordPress updates.
 - PHP 8.0+
 - WordPress 6.0+
 - Node.js 20+ (for asset builds and JS tests)
+- pnpm 11+
 - Composer
 
 UpdateBee is a hard fork of <a href="https://wordpress.org/plugins/stops-core-theme-and-plugin-updates/">Easy Updates Manager</a>.
@@ -21,15 +22,15 @@ UpdateBee is a hard fork of <a href="https://wordpress.org/plugins/stops-core-th
 
 ```bash
 composer install
-npm install
-npm run build
+pnpm install
+pnpm run build
 ```
 
 ## Generate Production ZIP
 
 ```bash
-npm run build
-grunt
+pnpm run build
+pnpm exec grunt
 ```
 
 ## Translations
@@ -37,11 +38,11 @@ grunt
 Translation files are built at release time and are not committed. Only the translated `.po` files in `languages/` are tracked.
 
 ```bash
-npm run build
-WP_CLI="php /path/to/wp-cli.phar" npm run i18n   # WP_CLI is optional when `wp` is on your PATH
+pnpm run build
+WP_CLI="php /path/to/wp-cli.phar" pnpm run i18n   # WP_CLI is optional when `wp` is on your PATH
 ```
 
-`npm run i18n` (also run by `grunt`) writes `languages/updatebee.pot`, then compiles every `languages/*.po` into a `.mo` file for PHP strings and one `.json` file per script for JavaScript strings. React strings are extracted from `build/`, so run the build first.
+`pnpm run i18n` (also run by `grunt`) writes `languages/updatebee.pot`, then compiles every `languages/*.po` into a `.mo` file for PHP strings and one `.json` file per script for JavaScript strings. React strings are extracted from `build/`, so run the build first.
 
 To add a language, copy `languages/updatebee.pot` to `languages/updatebee-<locale>.po` (for example `updatebee-de_DE.po`), translate it, and commit the `.po`.
 
@@ -55,8 +56,8 @@ UpdateBee registers public WordPress Abilities API endpoints for update policy, 
 composer test
 composer phpcs
 composer phpstan
-npm run test:js
-npm run lint:js
+pnpm run test:js
+pnpm run lint:js
 ```
 
 Auto-fix PHP coding standards with `composer phpcbf`.

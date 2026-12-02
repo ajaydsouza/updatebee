@@ -10,7 +10,7 @@
 		"i18n": "grunt i18n",
 		"release": "grunt release",
 		"compress": "grunt compress",
-		"build": "wp-scripts build && npm run assets:guard",
+		"build": "wp-scripts build && pnpm run assets:guard && pnpm run composer:guard",
 		"start": "wp-scripts start",
 		"lint:js": "wp-scripts lint-js src/js",
 		"lint:css": "wp-scripts lint-style src/scss",
@@ -64,5 +64,6 @@
 		"react": "^19.3.0",
 		"react-dom": "^19.3.0",
 		"react-hook-form": "^7.62.0"
-	}
+	},
+	"packageManager": "pnpm@11.22.0"
 }
